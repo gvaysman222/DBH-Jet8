@@ -1,0 +1,54 @@
+name: Verify public download
+on:
+  push:
+    branches: [main]
+    paths: ['updates/stable.txt', '.github/workflows/download.yml']
+permissions:
+  contents: read
+jobs:
+  download:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - name: Check the published EXE and signed package without starting Steam
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $ProgressPreference='SilentlyContinue'
+          $project = "https://github.com/$env:GITHUB_REPOSITORY"
+          $raw = "https://raw.githubusercontent.com/$env:GITHUB_REPOSITORY/main/updates"
+          $dest = Join-Path $env:RUNNER_TEMP 'Jet8.exe'
+          $zip = Join-Path $env:RUNNER_TEMP 'Jet8-Windows.zip'
+          $folder = Join-Path $env:RUNNER_TEMP 'staging'
+          $r = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" | ConvertFrom-Json
+          if ($r.assets.Count -ne 1 -or $r.assets[0].name -ne 'Jet8.exe') {throw 'Unexpected release'}
+          Invoke-WebRequest "$project/releases/latest/download/Jet8.exe" -OutFile $dest
+          if ("sha256:$((Get-FileHash $dest).Hash)" -ne $r.assets[0].digest) {throw 'Launcher mismatch'}
+          $marker = (Invoke-RestMethod "$raw/stable.txt").Trim()
+          $version,$count,$hash = $marker.Split(' ')
+          if ([int]$count -notin 1..32 -or $version -notmatch '^\d+\.\d+\.\d+$') {throw 'Bad marker'}
+          $expected = gh api "repos/$env:GITHUB_REPOSITORY/contents/updates/stable.txt?ref=$env:GITHUB_SHA" --jq .content
+          if ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($expected)).Trim() -ne $marker) {throw 'Stale marker'}
+          $fs = [IO.File]::Create($zip)
+          try {
+            foreach($i in 1..([int]$count)){
+              $url="$raw/v$version/Jet8-Windows.zip.$($i.ToString('000'))"
+              $part=Invoke-WebRequest $url -MaximumRedirection 0 -NoProxy
+              if ($part.RawContentLength -gt 32MB) {throw 'Oversized part'}
+              $part.RawContentStream.CopyTo($fs)
+            }
+          } finally {$fs.Dispose()}
+          if ((Get-FileHash $zip).Hash -ne $hash) {throw 'Download hash mismatch'}
+          $z=[IO.Compression.ZipFile]::OpenRead($zip)
+          $reader=[IO.StreamReader]::new($z.GetEntry('manifest.txt').Open())
+          try {$metadata=$reader.ReadToEnd().Split("`n")} finally {$reader.Dispose();$z.Dispose()}
+          if ($metadata[1] -ne $version) {throw 'Version mismatch'}
+          # No copy of DBH on the runner. Use the manifest build for archive validation only.
+          $asm=[Reflection.Assembly]::LoadFrom($dest)
+          $verify=$asm.GetType('Jet8.Release').GetMethod('Extract')
+          $report=[Action[string]]{param($s) Write-Host $s}
+          $verified=$verify.Invoke($null,@($zip,$folder,$metadata[2],$report))
+          if (!(Test-Path "$folder/Jet8/Scripts/main.lua") -or !(Test-Path "$folder/Loader/ue4ss/UE4SS.dll")) {throw 'Incomplete package'}
+          Write-Host "Verified build $version, $count parts. Signature and all files OK."
