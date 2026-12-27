@@ -23,11 +23,9 @@ local function admit(s,runtime)
     if runtime then assert(runtime:canSpawn() and runtime:host()==s,"inactive session") end
     local gi=require("UEHelpers").GetGameInstance()
     assert(valid(gi) and Store.guid(gi.GUIDSaveActual)==s.world,"world mismatch")
-    local name=gi.SaveName:ToString()
     local lib=StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
     local solo=lib:IsStandalone(pc)
-    assert((solo and s.role=="solo" and name:match("^Jet8Solo%d*$")) or
-        (not solo and s.role=="host" and name:match("^Jet8Coop%d*$")),"wrong save")
+    assert((solo and s.role=="solo")or(not solo and s.role=="host"),"wrong session mode")
     local pawn=pc.Pawn
     assert(valid(pawn) and pawn:IsA(StaticFindObject("/Script/Engine.Character")),"stand outside vehicle")
     assert(not valid(pc.ItemBaseInHand) and valid(pc.PlayerCameraManager),"empty hands required")

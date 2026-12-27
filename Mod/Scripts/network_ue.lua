@@ -15,7 +15,6 @@ function U.context(pc,gi)
     if pc:HasAuthority() then
         state.role=solo and "solo" or "host"
         state.world=N.guid(gi.GUIDSaveActual)
-        state.save=str(gi.SaveName)
     elseif not solo then state.role="client" end
     return state
 end

@@ -28,7 +28,7 @@ function F.equip(root,r)
         end
         -- Shared modules plus only the relevant independent car-specific bindings.
         jobs={"engine_sound","glassguard","physical","fuelcaps","roofguard","handbrake","seating","optics","blink","finish","instruments","sideview","distance_lod"}
-        local extra={
+        local extra={Matiz_game={"matiz_shell","matiz_radio","matiz_grip","oil_mount","matiz_finish","innerglass","seat_view","seat_look","body_surface","roof_fit","bumper_query","mount_points","pane_tracks","rain_guard","rain_edge"},
             LC200_game={"lc_shell","lc_hatch","lc_hinge","lc_glass","lc_lights","lc_satin","lc_cabin","lc_mount","lc_wheel","lc_driver","lc_rust","lc_brush","lc_mirrors"},
             Priora_game={"priora_body","priora_mount","priora_systems"}}
         for _,name in ipairs(extra[r.model])do jobs[#jobs+1]=name end

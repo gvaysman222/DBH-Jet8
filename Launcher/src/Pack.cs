@@ -41,7 +41,7 @@ static class Pack {
                 }
                 byte[] manifest=Core.Utf.GetBytes("JET8/1\n"+v+"\n"+gameHash+"\n"+Core.List(rows));
                 byte[] signature=rsa.SignData(manifest,"SHA256");
-                string folder=Core.Join(root,"release/v"+v);
+                string folder=Core.Join(Environment.GetEnvironmentVariable("JET8_OUTPUT")??Core.Join(root,"release"),"v"+v);
                 Directory.CreateDirectory(folder);
                 string target=Core.Join(folder,Core.Package),tmp=target+".tmp";
                 Core.Check(!File.Exists(target),"Release already exists. Increment version.");

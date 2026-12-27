@@ -21,7 +21,7 @@ local function request(model)
         if not ok then print("[Jet8-garage] "..model.." "..tostring(why).."\n")end
     end)
 end
-for key,model in pairs({P="Priora_game",L="LC200_game"})do
+for key,model in pairs({M="Matiz_game",P="Priora_game",L="LC200_game"})do
     RegisterKeyBind(Key[key],{ModifierKey.CONTROL,ModifierKey.ALT},function()request(model)end)
 end
 print("[Jet8] DBH 27519596. Steam co-op adapter ready.\n")

@@ -1,7 +1,7 @@
 -- Extend only DBH's existing new-game UComboBoxString. No new UI, input or shortcuts.
 local N=require("network")
 local M={}
-local labels={{"Lada Priora","Priora_game"},{"Land Cruiser 200","LC200_game"}}
+local labels={{"Daewoo Matiz","Matiz_game"},{"Lada Priora","Priora_game"},{"Land Cruiser 200","LC200_game"}}
 local function valid(o)return (type(o)=="userdata"or type(o)=="table") and o:IsValid()end
 local function str(v)return type(v)=="string" and v or v:ToString()end
 local function log(s)print("[StartList] "..s.."\n")end
@@ -161,8 +161,6 @@ function M.open(root)
         if not p or not isNew or not valid(pc) or not pc:HasAuthority() or not valid(gi) or
            not N.id(world) or world~=id or world~=N.guid(gi.GUIDSaveActual) or
            not playing or playing~=pc:GetAddress() or os.time()>p.expires then return end
-        local name=str(gi.SaveName)
-        if not(name:match("^Jet8Solo%d*$")or name:match("^Jet8Coop%d*$"))then return end
         return p
     end
     return api

@@ -183,7 +183,7 @@ local function ready(s)
     if not allowed(s)then return end
     journal(s)
     if s.session.lootCatalog then
-        for _,model in ipairs({"Priora_game","LC200_game"})do
+        for _,model in ipairs({"Matiz_game","Priora_game","LC200_game"})do
             local list=s.session:lootCatalog(model)
             for _,key in ipairs(keys)do
                 local item=list and list[key]

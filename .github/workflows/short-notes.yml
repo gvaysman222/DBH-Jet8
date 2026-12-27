@@ -1,0 +1,18 @@
+name: Short launcher notes
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/short-notes.yml']
+permissions:
+  contents: write
+jobs:
+  notes:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Correct the two published descriptions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for tag in launcher-v0.5.0 launcher-v0.5.2; do
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes "Скачайте Jet8.exe. Лаунчер проверит обновления мода, установит их и запустит игру через Steam."
+          done

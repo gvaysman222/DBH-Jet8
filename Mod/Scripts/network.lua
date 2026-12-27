@@ -1,7 +1,7 @@
 -- Recognition uses only DBH actors and their actual slot layout.
 local N={base="AVS_Template_Vehicle_C",jetPrefix=0x4A384A31}
 N.markers={["4a384d31"]="Matiz_game",["4a385031"]="Priora_game",["4a384c31"]="LC200_game"}
-N.models={Priora_game=true,LC200_game=true}
+N.models={Matiz_game=true,Priora_game=true,LC200_game=true}
 function N.id(k)
     return type(k)=="string" and #k==32 and k:match("^[a-f0-9]+$") and not k:match("^0+$") and k or nil
 end
@@ -13,10 +13,8 @@ end
 function N.admit(s)
     if not s or not s.level or not s.token then return false,"outside gameplay" end
     if s.role=="client" then return s.standalone==false,"passive client" end
-    if not N.id(s.world) or type(s.save)~="string" then return false,"world not ready" end
-    local mode=s.role=="host" and s.standalone==false and "^Jet8Coop%d*$" or
-        (s.role=="solo" and s.standalone==true and "^Jet8Solo%d*$")
-    return not not (mode and s.save:match(mode)),"unselected world"
+    if not N.id(s.world) then return false,"world not ready"end
+    return (s.role=="host" and s.standalone==false)or(s.role=="solo" and s.standalone==true),"role mismatch"
 end
 -- Match exact component class + body-space location, one-to-one. An
 -- ambiguity, a contradictory model prefix or a missing group fails closed.

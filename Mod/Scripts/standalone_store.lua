@@ -1,5 +1,5 @@
 -- Plain-text, versioned sidecar. Never evaluate persisted data as Lua.
-local M={models={LC200_game=true,Priora_game=true}}
+local M={models={Matiz_game=true,LC200_game=true,Priora_game=true}}
 M.tags={Matiz_game="4a384d31",Priora_game="4a385031",LC200_game="4a384c31"}
 function M.id(s)return type(s)=="string" and #s==32 and s:match("^%x+$") and not s:match("^0+$")end
 function M.guid(g)
