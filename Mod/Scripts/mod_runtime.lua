@@ -36,7 +36,7 @@ function M.open(root,opts)
             if not ok or why then status("close "..tostring(why or res))end
             session=nil
         end
-        token=nil;controller=nil;api.world=nil;api.role="off"
+        token=nil;controller=nil;api.world=nil;api.role="off";api.reason="off"
         charged={};played={}
     end
     function api:registerJet(actor)

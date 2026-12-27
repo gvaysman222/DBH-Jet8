@@ -9,16 +9,38 @@ local donors={Matiz_game="LadaCarNew_C",Priora_game="LadaCarNew_C",LC200_game="R
 local function valid(o)return (type(o)=="userdata" or type(o)=="table") and o:IsValid()end
 local function same(a,b)return valid(a) and valid(b) and a:GetAddress()==b:GetAddress()end
 local function log(s)print("[Jet8-donor-peer] "..s.."\n")end
-function M.identify(pc,a)
-    if not valid(pc) or pc:HasAuthority() or not valid(a) or a:HasAuthority() or
-        not same(pc:GetWorld(),a:GetWorld()) or not valid(a.VehicleMesh) then return end
+local Marker=require("donor_marker")
+local function eligible(pc,a)
+    if not valid(pc) or pc:HasAuthority() or not valid(a) or a:HasAuthority()
+        or not same(pc:GetWorld(),a:GetWorld()) or not valid(a.VehicleMesh) then return end
     local class=a:GetClass():GetFName():ToString()
-    if class~="LadaCarNew_C" and class~="Roader_C" then return end
+    if class=="LadaCarNew_C" or class=="Roader_C" then return class end
+end
+function M.identify(pc,a)
+    local class=eligible(pc,a)
+    if not class then return end
     local id=Store.guid(a.GuidGarage)
-    if not id then return end
-    for model,tag in pairs(Store.tags)do
-        if class==donors[model] and id:sub(1,8)==tag then return model,id end
+    if id then
+        for model,tag in pairs(Store.tags)do
+            if id:sub(1,8)==tag then
+                if class==donors[model]then return model,id,"guid"end
+                return nil,nil,"class conflict"
+            end
+        end
     end
+    local ok,model,count,err=pcall(Marker.read,a)
+    if ok and (err or (model and donors[model]~=class))then return nil,nil,"conflicting marker" end
+    if ok and model and donors[model]==class then
+        -- UE's address identifies the replica only within this connection.
+        return model,"local-"..tostring(a:GetAddress()),"anchors"
+    end
+    for n,donor in pairs(donors)do
+        if donor==class and Marker.geometry(a,n)then
+            return n,"local-"..tostring(a:GetAddress()),"geometry"
+        end
+    end
+    if not ok then return nil,nil,"marker read failed "..tostring(model)end
+    return nil,nil,(err or (id and "ordinary GUID" or "no GUID")).." scene="..tostring(count)
 end
 local function item(owner,slot,part)
     if not valid(owner) or not valid(slot) or not same(slot:GetOwner(),owner) then return end
@@ -106,8 +128,9 @@ function M.bind(root,pc,actor)
     return r
 end
 local function refresh(pc,r)
-    local model,id=M.identify(pc,r.base)
-    if model~=r.model or id~=r.id or not r.donorPeer then return false end
+    -- Full identity checks are performed on each scan. Never walk the
+    -- component array for every individual part or every update tick.
+    if not r.donorPeer or eligible(pc,r.base)~=donors[r.model] then return false end
     if collect(r) then r.refresh() end
     shell(r)
     return true
@@ -116,6 +139,7 @@ function M.open(root,ue)
     ue=ue or Network
     local peer={cars={},jets={},tick=0}
     local actors={}
+    local lastScan
     local function hide(id)
         local a=peer.jets[id]
         if a then pcall(a.release);peer.jets[id]=nil end
@@ -127,21 +151,39 @@ function M.open(root,ue)
     function peer:close()
         for id in pairs(self.jets)do hide(id) end
         for k in pairs(self.cars)do remove(k) end
-        self.tick=0;actors={};self.world=nil
+        self.tick=0;actors={};self.world=nil;lastScan=nil
     end
     local function scan(pc)
-        local seen,ids={},{}
-        for _,a in ipairs(FindAllOf("VehicleSystemBase") or {})do
-            local model,id=M.identify(pc,a)
+        local seen,ids,scanned,stats={},{},{},{}
+        local function consider(a)
+            if not valid(a)then return end
+            local key=a:GetAddress()
+            if scanned[key]then return end
+            scanned[key]=true
+            local class=a:GetClass():GetFName():ToString()
+            if class~="LadaCarNew_C" and class~="Roader_C"then return end
+            local model,id,why=M.identify(pc,a)
+            local reason=class.." "..(why or "unready")
+            stats[reason]=(stats[reason]or 0)+1
             if model then
-                local key=a:GetAddress()
                 if ids[id]~=nil and ids[id]~=key then
                     seen[ids[id]]=nil;ids[id]=false
                 else
-                    ids[id]=key;seen[key]={base=a,model=model,id=id}
+                    ids[id]=key;seen[key]={base=a,model=model,id=id,source=why}
                 end
             end
         end
+        for _,family in ipairs({"Roader_C","LadaCarNew_C","VehicleSystemBase"})do
+            for _,a in ipairs(FindAllOf(family)or{})do
+                local ok,err=pcall(consider,a)
+                if not ok then stats["read failed "..tostring(err)]=1 end
+            end
+        end
+        local detail={}
+        for k,n in pairs(stats)do detail[#detail+1]=k.." x"..n end
+        table.sort(detail)
+        local line=#detail>0 and table.concat(detail,", ") or "no donor actors yet"
+        if line~=lastScan then lastScan=line;log("scan "..line)end
         for key,old in pairs(peer.cars)do
             local match=seen[key]
             if not match or match.id~=old.id or not same(old.base,match.base)then remove(key) end
@@ -151,7 +193,10 @@ function M.open(root,ue)
                 local r,err=M.bind(root,pc,m.base)
                 if r then
                     m.rig=r;peer.cars[key]=m
-                    log(m.model.." local visual bound")
+                    local n=0
+                    for _ in pairs(r.parts)do n=n+1 end
+                    peer.error=nil
+                    log(m.model.." local visual bound via "..m.source.." parts="..n)
                 elseif peer.error~=err then peer.error=err;log(err)end
             end
         end
@@ -179,7 +224,7 @@ function M.open(root,ue)
         if not valid(pc) or pc:HasAuthority() or not valid(pc:GetWorld()) then self:close();return end
         if self.world and not same(self.world,pc:GetWorld())then self:close()end
         self.world=pc:GetWorld()
-        if self.tick%5==0 then scan(pc) end
+        if self.tick<5 or self.tick%3==0 then scan(pc) end
         self.tick=self.tick+1
         for key,m in pairs(self.cars)do
             local ok,bound=pcall(refresh,pc,m.rig)

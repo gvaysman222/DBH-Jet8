@@ -53,6 +53,10 @@ local function bind(s,q)
         if file then file:write(id.." "..q.model.."\n");file:close()end
     end
     D.reveal(c)
+    if s.role=="host" then
+        local ok,res=pcall(require("donor_marker").publish,c,q.model)
+        log("marker "..q.model.." "..(ok and tostring(res)or "error "..tostring(res)))
+    end
     log(q.model.." visible "..family(c).." "..id)
 end
 local function rollback(q)
