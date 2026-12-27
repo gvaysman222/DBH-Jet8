@@ -179,6 +179,22 @@ internal sealed class Install {
     const string Source="https://raw.githubusercontent.com/gvaysman222/DBH-Jet8/main/updates/";
     const int MaxParts=32, MaxPartBytes=32*1024*1024, MaxMarkerBytes=256;
     static void Fetch(string relative,Action<Stream,long> consume){
+        for(int attempt=0;;attempt++){
+            try{
+                FetchOnce(relative,consume);
+                return;
+            }catch(WebException ex){
+                var response=ex.Response as HttpWebResponse;
+                int code=response==null?0:(int)response.StatusCode;
+                if(response!=null) response.Dispose();
+                if(attempt>=3||(code!=0&&code!=408&&code!=429&&code<500))throw;
+            }catch(IOException){
+                if(attempt>=3)throw;
+            }
+            Thread.Sleep(1200<<attempt);
+        }
+    }
+    static void FetchOnce(string relative,Action<Stream,long> consume){
         var req=(HttpWebRequest)WebRequest.Create(Source+relative);
         req.UserAgent="Jet8-Launcher/1";
         req.AllowAutoRedirect=false;
@@ -199,7 +215,7 @@ internal sealed class Install {
             dest.Write(buffer,0,n);
             if(progress!=null)progress(total);
         }
-        if(total==0||(declared>=0&&total!=declared))throw new InvalidDataException();
+        if(total==0||(declared>=0&&total!=declared))throw new EndOfStreamException();
     }
     static string Marker(Stream stream,long declared){
         using(var dest=new MemoryStream()){
@@ -238,8 +254,13 @@ internal sealed class Install {
                     var suffix=part.ToString("D3",CultureInfo.InvariantCulture);
                     string label="Загрузка v"+version+"   ·   "+part+" из "+count;
                     say(label);
-                    long last=dest.Length;
+                    long start=dest.Length,last=start;
                     fetch("v"+version+"/"+Core.Package+"."+suffix,(stream,len)=>{
+                        // Retrying a truncated response must never append to the failed part.
+                        if(dest.Length!=start){
+                            dest.SetLength(start);dest.Position=start;last=start;
+                            say(label+"   ·   повторная загрузка");
+                        }
                         CopyLimited(stream,len,dest,MaxPartBytes,buf,bytes=>{
                             if(dest.Length-last>=1048576){
                                 last=dest.Length;

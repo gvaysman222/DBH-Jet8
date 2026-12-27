@@ -35,8 +35,10 @@ jobs:
           try {
             foreach($i in 1..([int]$count)){
               $url="$raw/v$version/Jet8-Windows.zip.$($i.ToString('000'))"
-              $part=Invoke-WebRequest $url -MaximumRedirection 0 -NoProxy
+              Write-Host "Downloading part $i of $count"
+              $part=Invoke-WebRequest $url -MaximumRedirection 0 -NoProxy -MaximumRetryCount 4 -RetryIntervalSec 3
               if ($part.RawContentLength -gt 32MB) {throw 'Oversized part'}
+              $part.RawContentStream.Position=0
               $part.RawContentStream.CopyTo($fs)
             }
           } finally {$fs.Dispose()}
