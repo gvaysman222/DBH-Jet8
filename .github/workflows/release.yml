@@ -16,7 +16,12 @@ jobs:
         shell: pwsh
         run: |
           if (!(Test-Path Launcher/src/public.xml)) { throw 'Missing verification key' }
-          ./Launcher/test.ps1
+          $check = Join-Path $env:RUNNER_TEMP 'check'
+          Copy-Item -LiteralPath Launcher -Destination $check -Recurse
+          Move-Item -LiteralPath "$check/src/public.xml" -Destination "$check/original-public.xml"
+          & "$check/test.ps1"
+          ./Launcher/build.ps1
+          ./Launcher/test-latest.ps1 -PrepareOnly -Launcher ./Launcher/dist/Jet8.exe
           if ($LASTEXITCODE) { throw 'Checks failed' }
       - name: Release launcher only
         shell: pwsh
@@ -26,3 +31,4 @@ jobs:
           $file='Launcher/dist/Jet8.exe'
           $hash=(Get-FileHash -LiteralPath $file).Hash
           gh release create "$env:GITHUB_REF_NAME" "$file" --verify-tag --title "Jet8 · Windows x64" --notes "Скачайте Jet8.exe. Лаунчер проверит обновления мода, установит их и запустит игру через Steam. Требуется Drive Beyond Horizons 27519596. SHA-256 — $hash" --latest
+
