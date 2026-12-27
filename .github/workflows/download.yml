@@ -51,6 +51,7 @@ jobs:
           $asm=[Reflection.Assembly]::LoadFrom($dest)
           $verify=$asm.GetType('Jet8.Release').GetMethod('Extract')
           $report=[Action[string]]{param($s) Write-Host $s}
-          $verified=$verify.Invoke($null,@($zip,$folder,$metadata[2],$report))
+          $verified=$verify.Invoke($null,[object[]]@($zip.psobject.BaseObject,$folder.psobject.BaseObject,$metadata[2].psobject.BaseObject,$report.psobject.BaseObject))
           if (!(Test-Path "$folder/Jet8/Scripts/main.lua") -or !(Test-Path "$folder/Loader/ue4ss/UE4SS.dll")) {throw 'Incomplete package'}
           Write-Host "Verified build $version, $count parts. Signature and all files OK."
+

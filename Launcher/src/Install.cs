@@ -129,7 +129,7 @@ internal sealed class Install {
         Directory.CreateDirectory(Home);
         var stage=Core.Join(Home,"pending-"+Guid.NewGuid().ToString("N"));
         var dest=Core.Join(stage,"Jet8");
-        var old=Core.Join(Home,"save-"+DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff"));
+        var old=Core.Join(Home,"save-"+DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff")+"-"+Guid.NewGuid().ToString("N"));
         bool placedLoader=false,moved=false;
         try{
             if(rollback){
@@ -306,3 +306,4 @@ internal sealed class Install {
     }
 }
 }
+
