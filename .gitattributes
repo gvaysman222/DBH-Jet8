@@ -1,0 +1,5 @@
+updates/v*/Jet8-Windows.zip.* -text -diff
+*.dll binary
+*.ico binary
+*.lua text eol=lf
+updates/stable.txt text eol=lf
