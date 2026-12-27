@@ -1,0 +1,10 @@
+﻿.private/
+dist/
+release/
+test/
+*.dpapi
+*.zip
+*.pfx
+*.snk
+*.key
+*.tmp
