@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [string]$Game = 'E:\SteamLibrary\steamapps\common\Drive Beyond Horizons',
+    [string]$Game = '-',
     [string]$Repo = 'gvaysman222/DBH-Jet8',
     [string]$Launcher = (Join-Path $PSScriptRoot 'dist\Jet8.exe'),
     [switch]$PrepareOnly
@@ -18,7 +18,7 @@ try {
     if ($PrepareOnly -and !$PSBoundParameters.ContainsKey('Launcher')) {
         # Use only the installer sources and the verification key. No UI,
         # managed game installation, downloads or private signing material.
-        & $fx @common '/target:library' "/out:$core" "/resource:$src\public.xml,public.xml" "$src\Core.cs" "$src\Install.cs"
+        & $fx @common '/target:library' "/out:$core" "/resource:$src\public.xml,public.xml" "$src\Core.cs" "$src\LauncherLog.cs" "$src\Install.cs"
         if ($LASTEXITCODE) {throw 'Не удалось собрать модуль установки.'}
         $inputExe = $core
     } else {
@@ -26,7 +26,7 @@ try {
     }
     $mode = 'dry'
     if (!$PrepareOnly) {
-        $Game = (Resolve-Path -LiteralPath $Game).Path
+        if ($Game -ne '-') { $Game = (Resolve-Path -LiteralPath $Game).Path }
         $mode = 'online'
     }
     & $fx @common '/target:exe' "/out:$out" "$src\Latest.cs"
@@ -42,3 +42,4 @@ try {
         }
     }
 }
+

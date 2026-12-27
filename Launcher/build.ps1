@@ -1,4 +1,4 @@
-﻿param([string]$Repo = 'gvaysman222/DBH-Jet8')
+param([string]$Repo = 'gvaysman222/DBH-Jet8')
 $ErrorActionPreference = "Stop"
 Push-Location -LiteralPath $PSScriptRoot
 try {
@@ -17,7 +17,8 @@ if (!(Test-Path src\public.xml)) {
 if ($LASTEXITCODE) {throw 'Compile packer'}
 if (!(Test-Path src\App.cs)) {return}
 [IO.File]::WriteAllText("$PSScriptRoot\dist\source.txt",$Repo)
-& $c @common /target:winexe /out:dist\Jet8.exe /r:System.Xaml.dll /r:System.Windows.Forms.dll "/r:$fx\WPF\WindowsBase.dll" "/r:$fx\WPF\PresentationFramework.dll" "/r:$fx\WPF\PresentationCore.dll" /resource:src\public.xml,public.xml /resource:src\Layout.xaml,Layout /resource:dist\source.txt,source /win32icon:src\jet8.ico src\App.cs src\Install.cs src\Test.cs src\Core.cs
+& $c @common /target:winexe /out:dist\Jet8.exe /r:System.Xaml.dll /r:System.Windows.Forms.dll "/r:$fx\WPF\WindowsBase.dll" "/r:$fx\WPF\PresentationFramework.dll" "/r:$fx\WPF\PresentationCore.dll" /resource:src\public.xml,public.xml /resource:src\Layout.xaml,Layout /resource:dist\source.txt,source /win32icon:src\jet8.ico src\App.cs src\LauncherLog.cs src\Install.cs src\Test.cs src\Core.cs
 if ($LASTEXITCODE) {throw 'Compile launcher'}
 Write-Output "Ready: $PSScriptRoot\dist\Jet8.exe"
 } finally { Pop-Location }
+

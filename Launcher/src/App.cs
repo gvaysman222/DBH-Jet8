@@ -13,6 +13,7 @@ using System.Windows.Media.Imaging;
 
 namespace Jet8 {
 internal sealed class App {
+    readonly LauncherLog journal=new LauncherLog();
     Grid grid=(Grid)XamlReader.Parse(Core.Resource("Layout"));
     string settings=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Jet8Launcher","options.txt");
     bool busy;
@@ -21,7 +22,7 @@ internal sealed class App {
     TextBox T(string n){return (TextBox)grid.FindName(n);}
     TextBlock L(string n){return (TextBlock)grid.FindName(n);}
     CheckBox Auto{get{return (CheckBox)grid.FindName("Auto");}}
-    void Say(string s){grid.Dispatcher.BeginInvoke(new Action(()=>L("Status").Text=s));}
+    void Say(string s){journal.Progress(s);grid.Dispatcher.BeginInvoke(new Action(()=>L("Status").Text=s));}
     void Save(){
         Directory.CreateDirectory(Path.GetDirectoryName(settings));
         File.WriteAllLines(settings,new[]{T("Dir").Text.Trim(),"",Auto.IsChecked==true?"1":"0"},Core.Utf);
@@ -45,34 +46,58 @@ internal sealed class App {
         var bar=(ProgressBar)grid.FindName("Progress");bar.Visibility=Visibility.Visible;
         try{
             string dir=T("Dir").Text.Trim().Trim('"');
+            string selected=dir;
             string repo=Core.Resource("source");
+            if(op=="start"||op=="refresh"){
+                L("Status").Text="Ищем игру в библиотеках Steam…";
+                dir=await Task.Run(()=>Install.Discover(dir));
+            }
             T("Dir").Text=dir;
+            if(String.IsNullOrWhiteSpace(dir)){
+                Show(null);
+                L("Status").Text="Игра не найдена. Выберите её папку в настройках.";
+                return;
+            }
+            journal.Select(dir,op=="start"||op=="refresh",String.Equals(selected,dir,StringComparison.OrdinalIgnoreCase));
+            journal.Action(op);
             bool auto=Auto.IsChecked==true;
             if(op=="rollback")Auto.IsChecked=false;
             Save();
             string message="Готово";
+            bool success=true;
             L("Status").Text="Проверка игры и файлов сборки…";
             Install result=await Task.Run(()=>{
                 Install i=new Install(dir);
+                i.Stage=journal.Progress;i.Fault=journal.Error;
+                journal.Build(i);
                 if(op=="play"||op=="vanilla"){
                     Say("Ожидание запуска в Steam…");i.Launch(op=="play");
                     message=op=="play"?"UE4SS загружен. Следующий обычный запуск будет без модов.":"Запрос на запуск без Jet8 передан Steam.";
                 }else if(op=="import"||op=="rollback"){
                     i.Apply(file,op=="rollback",null,Say);i=new Install(dir);
                     message=op=="rollback"?"Восстановлена предыдущая версия. Автообновление выключено.":"Подпись проверена. Сборка установлена.";
+                }else if(i.Protected){
+                    message="Локальная сборка защищена от замены.";
                 }else if(op=="update"||(op=="start"&&i.AllowsStartup(auto,repo))){
                     try{
                         bool ok=i.Update(repo,Say,op=="start");
-                        message=ok?"Новая версия установлена.":"У вас последняя версия.";
+                        message=ok?"Новая версия установлена.":i.CachedOnly?"Архив текущей версии сохранён.":"У вас последняя версия.";
                         if(ok)i=new Install(dir);
-                    }catch(Exception e){message="Обновление недоступно. "+e.Message;}
-                }else if(i.Protected)message="Локальная сборка защищена. Для перехода на релиз нажмите «Обновить».";
+                    }catch(Exception e){success=false;message="Обновление недоступно. "+e.Message;}
+                }
+                else if(op=="start"&&!auto)message="Автообновление выключено.";
+                else if(op=="start"&&Install.Busy(i.Game))message="Игра запущена. Автообновление пропущено.";
                 else if(!i.Valid)message="Нажмите «Установить» или выберите подписанный архив.";
                 else message="Готово к запуску.";
+                if(success){
+                    journal.Progress(message);
+                    if(op=="rollback"||op=="import"||message=="Новая версия установлена.")journal.Build(i);
+                    journal.Action("done");
+                }else journal.Progress("Загрузка прервана.");
                 return i;
             });
             Show(result);L("Status").Text=message;
-        }catch(Exception e){L("Status").Text=e.Message;}
+        }catch(Exception e){journal.Error(e);L("Status").Text=e.Message;}
         finally{busy=false;bar.Visibility=Visibility.Collapsed;grid.IsEnabled=true;}
     }
     internal static void Art(Grid root){
@@ -108,8 +133,10 @@ internal sealed class App {
         Art(grid);
         var w=new Window{Title="Jet8   /   Drive Beyond Horizons",WindowStartupLocation=WindowStartupLocation.CenterScreen,Background=Brushes.Black,
             Content=new Viewbox{Child=grid},Width=Math.Min(1096,SystemParameters.WorkArea.Width),Height=Math.Min(690,SystemParameters.WorkArea.Height),MinWidth=710,MinHeight=500};
-        string[] cfg=File.Exists(settings)?File.ReadAllLines(settings):new string[0];
-        T("Dir").Text=cfg.Length>0?cfg[0]:Install.Discover();
+        string[] cfg=new string[0];
+        try{if(File.Exists(settings))cfg=File.ReadAllLines(settings);}
+        catch(IOException){journal.SettingsFailure();}catch(UnauthorizedAccessException){journal.SettingsFailure();}
+        T("Dir").Text=cfg.Length>0?cfg[0]:"";
         
         Auto.IsChecked=cfg.Length>2?cfg[2]=="1":true;
         Show(null);
@@ -123,7 +150,7 @@ internal sealed class App {
         B("Exit").Click+=(s,e)=>w.Close();
         B("Settings").Click+=(s,e)=>Panel("Options");
         B("Match").Click+=(s,e)=>Panel("Pair");
-        B("Back").Click+=(s,e)=>{Panel("");if(active==null)Run("refresh");else try{Save();}catch(Exception ex){L("Status").Text=ex.Message;}};
+        B("Back").Click+=(s,e)=>{Panel("");if(active==null)Run("refresh");else try{Save();journal.Action("settings");}catch(Exception ex){journal.Error(ex);L("Status").Text=ex.Message;}};
         w.PreviewKeyDown+=(s,e)=>{if(!busy&&e.Key==System.Windows.Input.Key.Escape)Panel("");};
         B("Play").Click+=(s,e)=>Run("play");
         B("Vanilla").Click+=(s,e)=>Run("vanilla");
@@ -133,12 +160,13 @@ internal sealed class App {
         };
         B("Rollback").Click+=(s,e)=>Run("rollback");
         B("Update").Click+=(s,e)=>Run("update");
-        B("Copy").Click+=(s,e)=>{try{Clipboard.SetText(active.ID);L("Status").Text="Полный код сборки скопирован.";}catch(Exception ex){L("Status").Text=ex.Message;}};
+        B("Copy").Click+=(s,e)=>{try{Clipboard.SetText(active.ID);L("Status").Text="Полный код сборки скопирован.";}catch(Exception ex){journal.Error(ex);L("Status").Text=ex.Message;}};
         B("Check").Click+=(s,e)=>{
+            journal.Action("compare");
             var x=T("Their").Text.Trim().Replace("-","").Replace(" ","").ToUpperInvariant();
             L("Compare").Text=x.Length!=64&&x.Length!=16?"Введите 16 или 64 символа.":active.ID.StartsWith(x,StringComparison.Ordinal)?(x.Length==64?"Сборки совпадают.":"Короткие коды совпадают."):"Коды различаются. Проверьте версии.";
         };
-        w.Closing+=(s,e)=>{if(busy){e.Cancel=true;return;}try{Save();}catch(Exception){}};
+        w.Closing+=(s,e)=>{if(busy){e.Cancel=true;return;}try{Save();}catch(Exception ex){journal.Error(ex);}journal.Action("close");};
         w.Loaded+=(s,e)=>Run("start");
         new Application().Run(w);
     }

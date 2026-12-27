@@ -1,6 +1,8 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
+using System.Collections.Generic;
 using System.Linq;
 using System.Globalization;
 using System.Net;
@@ -10,6 +12,8 @@ using System.Security.Cryptography;
 using Microsoft.Win32;
 namespace Jet8 {
 internal sealed class Install {
+    internal Action<string> Stage=delegate{};
+    internal Action<Exception> Fault=delegate{};
     public string Game,Bin,Mod,Home,Proxy,Off,GameHash,ID="",Label="Не установлена";
     public Version Current=new Version(0,0,0);
     public bool Valid;
@@ -18,18 +22,88 @@ internal sealed class Install {
     public bool AllowsStartup(bool enabled,string repo) {
         return enabled && !String.IsNullOrWhiteSpace(repo) && !Protected && !Busy(Game);
     }
-    public static string Discover(){
-        string steam=Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam","SteamPath","") as string;
-        if(!String.IsNullOrWhiteSpace(steam)){
-            var vdf=Core.Join(steam,"steamapps/libraryfolders.vdf");
-            if(File.Exists(vdf))foreach(Match m in Regex.Matches(File.ReadAllText(vdf),"\"path\"\\s+\"([^\"]+)\"")){
-                string p=Core.Join(m.Groups[1].Value.Replace(@"\\",@"\"),"steamapps/common/Drive Beyond Horizons");
-                if(File.Exists(Core.Join(Core.Bin(p),Core.Shipping)))return p;
+    const string AppId="2625420";
+    static string Absolute(string text){
+        if(String.IsNullOrWhiteSpace(text))return null;
+        try{
+            string path=Environment.ExpandEnvironmentVariables(text.Trim().Trim('"')).Replace('/','\\');
+            if(!Regex.IsMatch(path,@"\A[A-Za-z]:\\"))return null;
+            return Path.GetFullPath(path);
+        }catch(Exception){return null;}
+    }
+    static string Installed(string path){
+        string full=Absolute(path);
+        if(full==null)return null;
+        try{
+            if(File.Exists(Core.Join(Core.Bin(full),Core.Shipping)))return full.TrimEnd('\\');
+        }catch(Exception){}
+        return null;
+    }
+    static string SmallText(string path){
+        try{
+            if(File.Exists(path) && new FileInfo(path).Length<=4*1024*1024)return File.ReadAllText(path);
+        }catch(IOException){}catch(UnauthorizedAccessException){}
+        return "";
+    }
+    static IEnumerable<string> Vdf(string path,string key){
+        var text=SmallText(path);
+        foreach(Match m in Regex.Matches(text,@"""(?:"+key+@")""\s+""((?:\\.|[^""\\])*)""",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant))
+            yield return m.Groups[1].Value.Replace(@"\\",@"\");
+    }
+    static string FromLibrary(string library){
+        string full=Absolute(library);
+        if(full==null)return null;
+        string apps=Core.Join(full,"steamapps");
+        string manifest=Core.Join(apps,"appmanifest_"+AppId+".acf");
+        if(Vdf(manifest,"appid").FirstOrDefault()==AppId){
+            var dir=Vdf(manifest,"installdir").FirstOrDefault();
+            if(!String.IsNullOrWhiteSpace(dir)&&dir!="."&&dir!=".."&&dir.IndexOfAny(Path.GetInvalidFileNameChars())<0){
+                var result=Installed(Core.Join(apps,"common/"+dir));
+                if(result!=null)return result;
             }
         }
-        return @"E:\SteamLibrary\steamapps\common\Drive Beyond Horizons";
+        return Installed(Core.Join(apps,"common/Drive Beyond Horizons"));
+    }
+    internal static string Locate(string saved,IEnumerable<string> installs,IEnumerable<string> roots){
+        string found=Installed(saved);
+        if(found!=null)return found;
+        foreach(string p in installs)if((found=Installed(p))!=null)return found;
+        var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach(var value in roots){
+            var root=Absolute(value);
+            if(root==null||!seen.Add(root))continue;
+            if((found=FromLibrary(root))!=null)return found;
+            foreach(string rel in new[]{"steamapps/libraryfolders.vdf","config/libraryfolders.vdf"})
+                foreach(string lib in Vdf(Core.Join(root,rel),"path|[0-9]+"))
+                    if((found=FromLibrary(lib))!=null)return found;
+        }
+        return "";
+    }
+    public static string Discover(string saved=null){
+        var installs=new List<string>();
+        var roots=new List<string>();
+        foreach(var hive in new[]{RegistryHive.CurrentUser,RegistryHive.LocalMachine})
+            foreach(var view in new[]{RegistryView.Registry32,RegistryView.Registry64}){
+                try{
+                    using(var key=RegistryKey.OpenBaseKey(hive,view)){
+                        using(var game=key.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Steam App "+AppId))
+                            if(game!=null)installs.Add(game.GetValue("InstallLocation") as string);
+                        using(var steam=key.OpenSubKey(@"SOFTWARE\Valve\Steam")){
+                            if(steam==null)continue;
+                            roots.Add(steam.GetValue("SteamPath") as string);
+                            roots.Add(steam.GetValue("InstallPath") as string);
+                            var exe=Absolute(steam.GetValue("SteamExe") as string);
+                            if(exe!=null)roots.Add(Path.GetDirectoryName(exe));
+                        }
+                    }
+                }catch(IOException){}catch(UnauthorizedAccessException){}catch(System.Security.SecurityException){}
+            }
+        foreach(var dir in new[]{Environment.SpecialFolder.ProgramFilesX86,Environment.SpecialFolder.ProgramFiles})
+            roots.Add(Core.Join(Environment.GetFolderPath(dir),"Steam"));
+        return Locate(saved,installs,roots);
     }
     public Install(string dir){
+        Core.Check(!String.IsNullOrWhiteSpace(dir),"Игра не найдена. Выберите её папку в настройках.");
         Game=Path.GetFullPath(dir).TrimEnd('\\');Bin=Core.Bin(Game);
         Core.Check(File.Exists(Core.Join(Bin,Core.Shipping)),"Выберите папку Drive Beyond Horizons в библиотеке Steam.");
         Mod=Core.Join(Bin,"ue4ss/Mods/Jet8");Home=Core.Join(Bin,"Jet8-backup");
@@ -60,7 +134,9 @@ internal sealed class Install {
                 using(p){
                     if(game==null)return true;
                     try{
-                        string file=p.MainModule.FileName;
+                        var main=p.MainModule;
+                        if(main==null || String.IsNullOrEmpty(main.FileName))return true;
+                        string file=main.FileName;
                         if(file.StartsWith(game.TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase))return true;
                     }catch(InvalidOperationException){if(!p.HasExited)return true;}
                     catch(System.ComponentModel.Win32Exception){return true;}
@@ -82,6 +158,7 @@ internal sealed class Install {
         string dll=Core.Join(Bin,"ue4ss/UE4SS.dll"),conf=Core.Join(Bin,"ue4ss/Mods/mods.txt");
         Core.Check(File.Exists(dll)&&Core.Hash(dll)==Core.UE,"Проверьте версию UE4SS.");
         Core.Check(File.Exists(conf)&&Regex.IsMatch(File.ReadAllText(conf),@"(?m)^\s*Jet8\s*:\s*1\s*$"),"Jet8 отключён в mods.txt.");
+        Stage("UE4SS проверен.");
     }
     public void Launch(bool mods){
         Core.Check(!Busy(),"DBH уже запущена.");
@@ -93,21 +170,27 @@ internal sealed class Install {
         try {
             if(mods)File.Move(Off,Proxy);
             Process.Start(new ProcessStartInfo("steam://rungameid/2625420"){UseShellExecute=true});
+            Stage("Запрос запуска отправлен Steam.");
             if(!mods)return;
             var clock=Stopwatch.StartNew();
             while(clock.Elapsed.TotalSeconds<120){
                 Thread.Sleep(300);
                 foreach(var p in Process.GetProcessesByName("DriveBeyondHorizons-Win64-Shipping")){
                     try {
-                        if(!String.Equals(p.MainModule.FileName,Core.Join(Bin,Core.Shipping),StringComparison.OrdinalIgnoreCase))continue;
+                        // Steam can expose a process before its first module is available.
+                        var image=p.MainModule;
+                        if(image==null || !String.Equals(image.FileName,Core.Join(Bin,Core.Shipping),StringComparison.OrdinalIgnoreCase))continue;
                         foreach(ProcessModule dll in p.Modules)
-                            if(String.Equals(dll.FileName,Core.Join(Bin,"ue4ss/UE4SS.dll"),StringComparison.OrdinalIgnoreCase))return;
+                            if(dll!=null && String.Equals(dll.FileName,Core.Join(Bin,"ue4ss/UE4SS.dll"),StringComparison.OrdinalIgnoreCase)){
+                                Stage("UE4SS загружен.");return;
+                            }
                     } catch(System.ComponentModel.Win32Exception){} catch(InvalidOperationException){}
                     finally{p.Dispose();}
                 }
             }
+            Stage("Запуск UE4SS не подтверждён.");
             throw new IOException("Загрузка UE4SS за 120 секунд не подтвердилась.");
-        }finally{if(mods) RestoreProxy();}
+        }finally{if(mods){RestoreProxy();Stage("Обычный запуск восстановлен.");}}
     }
     string[] History(){
         if(!Directory.Exists(Home))return new string[0];
@@ -124,8 +207,12 @@ internal sealed class Install {
         }
     }
     public void Apply(string file,bool rollback,Version online,Action<string> say,bool automatic=false){
-        if(automatic)Core.Check(!Protected,"Локальная сборка защищена.");
-        Closed();RestoreProxy();
+        ApplyCore(file,rollback,online,say,automatic,false);
+    }
+    void ApplyCore(string file,bool rollback,Version online,Action<string> say,bool automatic,bool cacheOnly){
+        if(automatic||online!=null)Core.Check(!Protected,"Локальная сборка защищена.");
+        Closed();
+        if(!cacheOnly)RestoreProxy();
         Directory.CreateDirectory(Home);
         var stage=Core.Join(Home,"pending-"+Guid.NewGuid().ToString("N"));
         var dest=Core.Join(stage,"Jet8");
@@ -133,6 +220,7 @@ internal sealed class Install {
         bool placedLoader=false,moved=false;
         try{
             if(rollback){
+                Stage("Восстановление резервной копии…");
                 var src=History().FirstOrDefault();
                 Core.Check(src!=null,"Нет резервной копии.");
                 Core.CopyTree(src,dest);
@@ -143,6 +231,12 @@ internal sealed class Install {
                 }
             } else {
                 var r=Release.Extract(file,stage,GameHash,say);
+                Stage("Подпись и файлы архива проверены.");
+                if(cacheOnly){
+                    Core.Check(Valid && Signed && r.Version==online && r.Version==Current && r.ID==ID,
+                        "Содержимое сборки отличается от установленной версии.");
+                    return;
+                }
                 if(online!=null)Core.Check(r.Version==online&&r.Version>Current,"Версия архива не соответствует релизу.");
                 if(!File.Exists(Off)&&!Directory.Exists(Core.Join(Bin,"ue4ss"))){
                     var loader=Core.Join(stage,"Loader");
@@ -159,13 +253,14 @@ internal sealed class Install {
             if(Directory.Exists(state))Directory.Delete(state,true);
             Core.CopyTree(Core.Join(Mod,"state"),state);
             Closed();
-            if(automatic) {
+            if(automatic||online!=null) {
                 var check=new Install(Game);
                 Core.Check(!check.Protected && check.ID==ID && check.GameHash==GameHash,
                     "Во время загрузки сборка изменилась. Установка отменена.");
             }
-            if(Directory.Exists(Mod)){MoveFolder(Mod,old);moved=true;}
+            if(Directory.Exists(Mod)){MoveFolder(Mod,old);moved=true;Stage("Резервная копия создана.");}
             MoveFolder(dest,Mod);
+            Stage(rollback?"Откат завершён.":"Файлы установлены.");
         }catch{
             if(moved&&!Directory.Exists(Mod))MoveFolder(old,Mod);
             if(placedLoader&&!Directory.Exists(Mod)){
@@ -223,13 +318,82 @@ internal sealed class Install {
             return Core.Utf.GetString(dest.ToArray());
         }
     }
+    public bool CachedOnly {get;private set;}
+    static void NoLinks(string dir){
+        for(var p=new DirectoryInfo(dir);p!=null;p=p.Parent)Core.Ordinary(p.FullName);
+    }
+    string PrepareCache(){
+        NoLinks(Game);
+        string dir=Game;
+        foreach(var part in new[]{"Jet8","Downloads"}){
+            dir=Core.Join(dir,part);
+            Directory.CreateDirectory(dir);
+            Core.Ordinary(dir);
+        }
+        return dir;
+    }
+    static byte[] Entry(ZipArchive zip,string key,int max){
+        var e=zip.GetEntry(key);
+        Core.Check(e!=null&&e.Length<=max,"Повреждён архив.");
+        using(var input=e.Open())using(var data=new MemoryStream()){
+            CopyLimited(input,e.Length,data,max,new byte[16384],null);
+            return data.ToArray();
+        }
+    }
+    // A valid signature alone does not give us permission to replace an
+    // archive copied by the user. Match the recorded SHA-256 as well.
+    static string Previous(string path,string stamp){
+        NoLinks(Path.GetDirectoryName(path));
+        string previous="";
+        if(File.Exists(stamp)){
+            Core.Ordinary(stamp);
+            Core.Check(new FileInfo(stamp).Length==64,"Неизвестная запись кэша.");
+            previous=File.ReadAllText(stamp,Core.Utf);
+            Core.Check(Regex.IsMatch(previous,@"\A[A-F0-9]{64}\z"),"Неизвестная запись кэша.");
+        }
+        if(!File.Exists(path))return previous;
+        Core.Ordinary(path);
+        Core.Check(previous.Length==64 && new FileInfo(path).Length<=Core.Max && Core.Hash(path)==previous,
+            "Существующий архив защищён.");
+        using(var zip=ZipFile.OpenRead(path)){
+            new Release(Entry(zip,"manifest.txt",1024*1024),Entry(zip,"manifest.sig",1024));
+        }
+        return previous;
+    }
+    static void StoreCache(string tmp,string path,string stamp,string previous,bool replacing,string hash){
+        Core.Check(Previous(path,stamp)==previous && File.Exists(path)==replacing,"Кэш изменился.");
+        Core.Ordinary(tmp);
+        string next=stamp+"."+Guid.NewGuid().ToString("N")+".part";
+        bool created=false;
+        try{
+            using(var f=new FileStream(next,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                created=true;
+                byte[] b=Core.Utf.GetBytes(hash);
+                f.Write(b,0,b.Length);
+                f.Flush(true);
+            }
+            if(replacing)File.Replace(tmp,path,null);
+            else File.Move(tmp,path);
+            if(previous.Length>0)File.Replace(next,stamp,null);
+            else File.Move(next,stamp);
+            created=false;
+        }finally{if(created)DropPartial(next);}
+    }
+    static void DropPartial(string owned){
+        try{
+            NoLinks(Path.GetDirectoryName(owned));
+            Core.Ordinary(owned);
+            File.Delete(owned);
+        }catch(IOException){}catch(UnauthorizedAccessException){}
+    }
     // Use a synchronous stream consumer so no response, URL or file path
     // ever escapes into the UI. The local test harness supplies memory streams.
     bool UpdateCore(Action<string> say,bool automatic,Action<string,Action<Stream,long>> fetch){
         string message="Не удалось проверить обновления. Попробуйте ещё раз.";
         string tmp=null;
         try{
-            if(automatic&&Protected)return false;
+            CachedOnly=false;
+            if(Protected)return false;
             if(Busy(Game)){
                 message="Закройте DBH перед обновлением.";
                 throw new InvalidOperationException();
@@ -242,11 +406,30 @@ internal sealed class Install {
             Version version;
             if(!match.Success||!Version.TryParse(match.Groups[1].Value,out version)||version.ToString()!=match.Groups[1].Value)
                 throw new InvalidDataException();
-            if(version<=Current)return false;
+            Stage("Версия обновления "+version);
+            if(version<Current || (version==Current && !(Signed && Valid)))return false;
+            bool cacheOnly=version==Current;
             int count=Int32.Parse(match.Groups[2].Value,CultureInfo.InvariantCulture);
-            string hash=match.Groups[3].Value;
+            string hash=match.Groups[3].Value.ToUpperInvariant();
+            message="Не удалось подготовить папку загрузок игры. Проверьте права доступа.";
+            string dir=PrepareCache();
+            string archive=Core.Join(dir,Core.Package);
+            string stamp=Core.Join(Game,"Jet8/launcher.sha256");
+            message="В папке загрузок обнаружен посторонний или изменённый файл. Он сохранён без изменений.";
+            bool replacing=File.Exists(archive);
+            string previous=Previous(archive,stamp);
+            if(replacing&&previous==hash){
+                Stage("Архив уже в кэше.");
+                if(cacheOnly)return false;
+                message="Не удалось установить сохранённую сборку.";
+                using(var locked=new FileStream(archive,FileMode.Open,FileAccess.Read,FileShare.Read)){
+                    Core.Check(Core.Hash(archive)==hash,"Архив изменился.");
+                    Apply(archive,false,version,say,automatic);
+                }
+                return true;
+            }
             message="Не удалось загрузить обновление. Проверьте соединение и место на диске.";
-            string name=Path.Combine(Path.GetTempPath(),"Jet8-"+Guid.NewGuid().ToString("N")+".zip");
+            string name=Core.Join(dir,"Jet8-"+Guid.NewGuid().ToString("N")+".part");
             using(var dest=new FileStream(name,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
                 tmp=name;
                 var buf=new byte[131072];
@@ -281,23 +464,33 @@ internal sealed class Install {
                 say("Проверяем подпись и совместимость…");
                 // Apply calls Release.Extract, which requires the embedded RSA
                 // key, signed version, game hash and every manifest entry.
-                Apply(tmp,false,version,say,automatic);
+                if(!cacheOnly)Stage("Установка обновления…");
+                ApplyCore(tmp,false,version,say,automatic,cacheOnly);
             }
-            return true;
+            message="Не удалось сохранить проверенный архив в папке игры.";
+            StoreCache(tmp,archive,stamp,previous,replacing,hash);
+            Stage("Архив сохранён.");
+            tmp=null;
+            CachedOnly=cacheOnly;
+            return !cacheOnly;
         }catch(WebException e){
+            Fault(e);
             if(e.Response!=null)try{e.Response.Dispose();}catch(Exception){}
             throw new IOException("Сервер обновлений недоступен. Повторите попытку позже.");
         }catch(InvalidDataException e){
+            Fault(e);
             // Map known local failures, never forward a filename from the archive.
             if(e.Message=="Подпись пакета недействительна."||e.Message=="Этот пакет предназначен для другой версии DBH.")
                 throw new IOException(e.Message);
             throw new IOException(message);
-        }catch(CryptographicException){
+        }catch(CryptographicException e){
+            Fault(e);
             throw new IOException("Не удалось подтвердить подпись обновления.");
-        }catch(Exception){
+        }catch(Exception e){
+            Fault(e);
             throw new IOException(message);
         }finally{
-            if(tmp!=null)try{File.Delete(tmp);}catch(Exception){}
+            if(tmp!=null)DropPartial(tmp);
         }
     }
     // The legacy argument never selects a URL.
