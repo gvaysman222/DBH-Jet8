@@ -133,7 +133,7 @@ local function restore(s)
     s.failed=next(s.failures)~=nil
     return count,s.failures
 end
-local function spawn(s,model,pos,yaw,initialize)
+local function spawn(s,model,pos,yaw,initialize,commit)
     authority(s)
     assert(Store.models[model],"unknown standalone vehicle")
     assert(math.abs(pos.X)<1e10 and math.abs(pos.Y)<1e10 and math.abs(pos.Z)<1e10 and math.abs(yaw or 0)<=3600)
@@ -141,9 +141,19 @@ local function spawn(s,model,pos,yaw,initialize)
     local ok,e=pcall(function()
         if initialize then initialize(r);A.sync(r)end
         save(s)
+        if commit then commit(r) end
     end)
     if not ok then
-        s.rigs[r.id]=nil;F.active[r.base:GetAddress()]=nil
+        s.rigs[r.id]=nil
+        if s.records[r.id] then
+            s.records[r.id]=nil
+            local clean,problem=pcall(Store.save,s.path,s.world,s.records)
+            if not clean then
+                s.failed=true
+                e=tostring(e).."; rollback registry: "..tostring(problem)
+            end
+        end
+        F.active[r.base:GetAddress()]=nil
         V.release(r);F.destroy(r);error(e)
     end
     return r

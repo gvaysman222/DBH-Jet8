@@ -33,9 +33,9 @@ local function admit(s,runtime)
     assert(not valid(pc.ItemBaseInHand) and valid(pc.PlayerCameraManager),"empty hands required")
     return lib,pc,pawn
 end
-local function terrain(lib,pc,x,y,z)
+local function terrain(lib,pc,x,y,z,ignore)
     local h={}
-    if not lib:LineTraceSingle(pc,vec(x,y,z+125),vec(x,y,z-210),0,false,{},0,h,true,transparent,transparent,0)then return end
+    if not lib:LineTraceSingle(pc,vec(x,y,z+125),vec(x,y,z-210),0,false,ignore or {},0,h,not ignore,transparent,transparent,0)then return end
     if h.bStartPenetrating or not h.ImpactNormal or h.ImpactNormal.Z<.98 or not h.ImpactPoint then return end
     local component=h.Component and h.Component:get()
     if not valid(component) or component:GetCollisionObjectType()~=0 then return end
@@ -43,13 +43,13 @@ local function terrain(lib,pc,x,y,z)
     if math.abs(ground-z)>100 then return end
     return ground
 end
-local function occupied(lib,pc,pos,yaw,extent)
+local function occupied(lib,pc,pos,yaw,extent,ignore)
     local endPos=vec(pos.X,pos.Y,pos.Z+1)
     local rot={Pitch=0,Yaw=yaw,Roll=0}
     -- Visibility plus object channels. Some carried props and pawns ignore one of them.
-    local blocked=lib:BoxTraceSingle(pc,pos,endPos,extent,rot,0,false,{},0,{},false,transparent,transparent,0)
+    local blocked=lib:BoxTraceSingle(pc,pos,endPos,extent,rot,0,false,ignore or {},0,{},false,transparent,transparent,0)
     if blocked~=false then return true end
-    return lib:BoxTraceSingleForObjects(pc,pos,endPos,extent,rot,{0,1,2,3,4,5},false,{},0,{},false,transparent,transparent,0)~=false
+    return lib:BoxTraceSingleForObjects(pc,pos,endPos,extent,rot,{0,1,2,3,4,5},false,ignore or {},0,{},false,transparent,transparent,0)~=false
 end
 local function location(lib,pc,pawn,s,model,anchor)
     local spec=assert(sizes[model],"unknown model")
@@ -133,6 +133,52 @@ local function spawn(s,model,runtime)
         print(("[Jet8-garage] %s %s x=%.1f y=%.1f z=%.1f yaw=%.1f\n"):format(model,r.id,pos.X,pos.Y,pos.Z,yaw))
     end
     return r,err
+end
+-- Strict replacement: no secondary parking locations. Only the inspected
+-- factory tree is excluded; floor, wall, pawn and other props remain blocking.
+function G.exact(lib,pc,model,dada,ignore)
+    local a=dada:K2_GetActorLocation()
+    local r=dada:K2_GetActorRotation()
+    assert(math.abs(r.Pitch)<4 and math.abs(r.Roll)<4,"starter is tilted")
+    local yaw=r.Yaw
+    local t=math.rad(yaw)
+    local co,si=math.cos(t),math.sin(t)
+    local spec=assert(sizes[model],"unknown model")
+    local function point(x,y,z)return vec(a.X+x*co-y*si,a.Y+x*si+y*co,z)end
+    local top,low=-math.huge,math.huge
+    local function support(x,y)
+        local p=point(x,y,a.Z)
+        local z=terrain(lib,pc,p.X,p.Y,a.Z,ignore)
+        assert(z,"unsupported starter position")
+        top=math.max(top,z);low=math.min(low,z)
+    end
+    support(0,0)
+    for _,sign in ipairs({-1,1}) do
+        support(spec[6],spec[8]*sign);support(spec[7],spec[8]*sign)
+        support(spec[1],spec[3]*sign);support(spec[2],spec[3]*sign)
+    end
+    local minZ=({Matiz_game=7.6,Priora_game=9.8,LC200_game=2.5})[model]
+    assert(top-low<=9 and a.Z-top>=minZ-.5 and a.Z-low<=42,"unsafe factory height")
+    local offset=(spec[1]+spec[2])*.5
+    local hx,hy=(spec[1]-spec[2])*.5+6,spec[3]+6
+    -- Also check actor centres against the footprint. A nonblocking pickup
+    -- can evade both trace channels. The only exceptions are the verified tree.
+    local excluded={}
+    for _,o in ipairs(ignore)do excluded[o:GetAddress()]=true end
+    for _,name in ipairs({"VehicleSystemBase","Character","CarItemEquipableActor_C"})do
+        for _,o in ipairs(FindAllOf(name) or {})do
+            if valid(o) and not excluded[o:GetAddress()] and same(pc:GetWorld(),o:GetWorld())then
+                local p=o:K2_GetActorLocation()
+                local x,y=p.X-a.X,p.Y-a.Y
+                local pad=name=="VehicleSystemBase" and 235 or 32
+                assert(math.abs(x*co+y*si-offset)>hx+pad or math.abs(y*co-x*si)>hy+pad or
+                    p.Z<low-25 or p.Z>top+spec[4]+50,"unrelated actor near starter")
+            end
+        end
+    end
+    local half=(spec[4]+a.Z-top+9)*.5
+    assert(not occupied(lib,pc,point(offset,0,top+half+2.5),yaw,vec(hx,hy,half),ignore),"occupied starter area")
+    return vec(a.X,a.Y,a.Z),yaw
 end
 G.admit,G.terrain,G.occupied,G.location=admit,terrain,occupied,location
 function G.spawn(s,model,runtime)

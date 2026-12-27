@@ -8,7 +8,8 @@ local function starter(root,session,menu,pc,gi)
     if not menu.pending then return end
     if not session.firstAccess or session.starterUsed or next(session.rigs)then menu:cancel();return end
     local start=require("starter_car")
-    if menu.newSignal then session.newWorld=menu.newSignal==session.world end
+    if not menu.newSignal then return end
+    session.newWorld=menu.newSignal==session.world
     local fresh,reason=start.isNew(root,session,pc)
     if not fresh then
         session.startAttempts=(session.startAttempts or 0)+1
