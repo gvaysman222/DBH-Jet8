@@ -8,17 +8,32 @@ local function starter(root,session,menu,pc,gi)
     if not menu.pending then return end
     if not session.firstAccess or session.starterUsed or next(session.rigs)then menu:cancel();return end
     local start=require("starter_car")
-    if not menu.newSignal then return end
+    -- DBH may instantiate the pawn far from L_SpawnHouse and does not
+    -- always call SaveGame(NewSave) before the first vehicle appears.
+    if menu.newSignal and menu.newSignal~=session.world then menu:cancel();return end
+    if not session.startDeadline then session.startDeadline=os.time()+120 end
+    if os.time()>session.startDeadline then
+        print("[Jet8] starter timed out "..tostring(session.startReason).."\n")
+        menu:cancel();return
+    end
+    if session.nextCheck and session.nextCheck>os.time()then return end
+    session.nextCheck=os.time()+1
     session.newWorld=menu.newSignal==session.world
-    local fresh,reason=start.isNew(root,session,pc)
+    local fresh,reason=start.isNew(root,session,pc,true)
     if not fresh then
-        session.startAttempts=(session.startAttempts or 0)+1
-        if session.startAttempts>=30 or session.newWorld==false or tostring(reason):find("loaded",1,true) then
-            print("[Jet8] starter declined "..tostring(reason).."\n")
+        if session.startReason~=reason then
+            session.startReason=reason
+            print("[Jet8] waiting for starting garage "..tostring(reason).."\n")
+        end
+        if tostring(reason):find("loaded or occupied",1,true)or tostring(reason):find("loaded starter",1,true)then
             menu:cancel()
         end
         return
     end
+    session.newWorld=true
+    -- A new, untouched factory tree at the spawn house, a first-time
+    -- world ID and an explicit selection are required on both paths.
+    menu.newSignal=session.world
     local choice=menu:take(pc,gi,session.world,true)
     if not choice then return end
     local r,err=start.start(root,session,pc,choice.model,choice.defect)

@@ -108,6 +108,9 @@ function M.populate(r,saved)
                     if record.charge and key=="CarBatteryV2" then a.CapacityLeft=record.charge end
                 end
                 if not store.guid(a.GuidUnique) then a.GuidUnique=StaticFindObject("/Script/Engine.Default__KismetGuidLibrary"):NewGuid()end
+                if record and n.parent and store.guid(a.GuidUnique)~=record.id then
+                    a.GuidUnique=store.struct(record.id)
+                end
                 if record then assert(store.guid(a.GuidUnique)==record.id,"GUID mismatch "..key)end
                 remaining=remaining+1
             elseif record or n.item then error("unloaded DBH class "..key) end

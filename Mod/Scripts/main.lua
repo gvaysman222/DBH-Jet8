@@ -1,4 +1,4 @@
--- DBH 27519596. Keep the old solo world separate from the AVS session.
+-- DBH 27519596. Convert only marked native instances, including in co-op.
 local root=assert(debug.getinfo(1,"S").source:match("^@(.+[/\\])Scripts[/\\]main%.lua$"),"Jet8 path")
 local helper=require("UEHelpers")
 local jet
@@ -7,9 +7,9 @@ local function loot(event)
         return require("world_loot")[event](session,runtime,pc,world,jet,root)
     end
 end
-local runtime=require("mod_runtime").open(root,{onReady=loot("onReady"),onTick=loot("onTick")})
+local runtime=require("mod_runtime").open(root,{vehicles=require("donor_session"),peer=require("donor_peer"),onReady=loot("onReady"),onTick=loot("onTick")})
 jet=require("dbh").start(root,{up=24000,forward=36000},runtime)
-require("fleet").start(root,jet,runtime)
+require("donor_session").start(root,jet,runtime)
 local function request(model)
     ExecuteInGameThread(function()
         local ok,why=pcall(function()

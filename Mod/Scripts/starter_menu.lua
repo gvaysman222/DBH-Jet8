@@ -9,30 +9,13 @@ local function stock(label)
     local s=label:gsub("^%s+",""):gsub("%s+$","")
     return s:lower()=="dada"or s=="Дада"or s=="ДАДА"
 end
-local function visible(box)
-    if not valid(box) or not box:IsVisible()then return false end
-    local p=box
-    for _=1,14 do
-        local parent=p:GetParent()
-        if not valid(parent)then break end
-        if not parent:IsVisible()then return false end
-        if parent:GetClass():GetFName():ToString()=="WidgetSwitcher"then
-            local selected=parent:GetActiveWidget()
-            if not valid(selected)or selected:GetAddress()~=p:GetAddress()then return false end
-        end
-        p=parent
-    end
-    return true
-end
+-- Build 27519596. The actual child widget names in W_Home's widget tree
+-- omit the generated class suffix. Don't match the other 54 combo boxes.
 local function identity(box)
-    if not visible(box)then return end
+    if not valid(box)then return end
     local path=box:GetFullName()
-    if path:find("Default__",1,true) then return end
-    local known=false
-    for _,screen in ipairs({"W_NewGame_C","W_SessionCreation_C","W_CustomGameSettings_C","W_SessionComboBox_C","WBP_CreateGamePanel_C","WBP_DropboxSettings_C"})do
-        if path:find(screen,1,true)then known=true;break end
-    end
-    if not known then return end
+    if path:find("Default__",1,true) or not path:find(".W_SessionCreation.",1,true)
+        or not path:find(".W_SessionStartCar.",1,true) or not box:IsVisible() then return end
     local size=box:GetOptionCount()
     if size<1 or size>80 then return end
     local seen,index={}
@@ -70,6 +53,23 @@ end
 function M.open(root)
     local api={}
     local bound,box,dada,screen,playing,nextPoll
+    local function preferNative(gi,model)
+        if not package.loaded.donor_session then return end
+        local n=model=="LC200_game"and "Roader" or "LadaCarNew"
+        local cls=StaticFindObject("/Game/BP/CarsV2/"..n.."."..n.."_C")
+        if not valid(cls)then log("class not loaded "..n);return end
+        for _,widget in ipairs(FindAllOf("W_SessionCreation_C")or{})do
+            if valid(widget) and valid(widget.W_SessionStartCar)then
+                local w=widget.W_SessionStartCar.ComboBoxString_41
+                if valid(w)and w:GetAddress()==box:GetAddress()then
+                    widget.CurrentStartCar=cls
+                    gi.StartCar=cls
+                    log("native "..n)
+                    return
+                end
+            end
+        end
+    end
     local function reset()
         api.pending=nil;api.newSignal=nil
     end
@@ -85,6 +85,8 @@ function M.open(root)
                     reset()
                     api.pending={model=e[2],defect="random",expires=os.time()+600}
                     log("selected "..e[2])
+                    local ok,why=pcall(preferNative,gi,e[2])
+                    if not ok then log("native fallback "..tostring(why))end
                 end
                 -- The class field is only a factory anchor. Never feed the
                 -- native save routine a Lua string or a missing class.
@@ -137,6 +139,9 @@ function M.open(root)
         local match,entries
         for _,candidate in ipairs(FindAllOf("ComboBoxString")or{})do
             local ok,seen=pcall(identity,candidate)
+            if not ok and api.lastProbe~=tostring(seen)then
+                api.lastProbe=tostring(seen);log("lookup "..api.lastProbe)
+            end
             if ok and seen then
                 if match then reset();return end
                 match,entries=candidate,seen

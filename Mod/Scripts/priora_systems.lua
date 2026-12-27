@@ -3,7 +3,7 @@ local M={}
 function M.attach(root,r)
     if r.model~="Priora_game" then return function()end end
     if r.prioraState then return r.prioraState.update end
-    local state={camera={X=5,Y=6,Z=76},tick=0,errors={}}
+    local state={camera={X=11.5,Y=6.5,Z=72.8},tick=0,errors={}}
     r.prioraState=state
     local updates={}
     local function fail(k,e)

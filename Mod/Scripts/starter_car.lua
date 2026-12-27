@@ -73,7 +73,9 @@ local function garage(lib,pc,x,y,z)
     local h={}
     if not lib:LineTraceSingle(pc,vec(x,y,z+82),vec(x,y,z-105),0,false,{},0,h,true,transparent,transparent,0) then return end
     local m=h.Component and h.Component:get()
-    if not v(m) or m:GetCollisionObjectType()~=0 or h.ImpactNormal.Z<.975 then return end
+    if not v(m) or h.ImpactNormal.Z<.975 then return end
+    local kind=m:GetCollisionObjectType()
+    if kind~=0 and not(kind==1 and m:GetFullName():find("L_SpawnHouse",1,true))then return end
     local inside=m:GetFullName():find("L_SpawnHouse",1,true)~=nil
     if not inside then
         local top={}
@@ -130,7 +132,10 @@ local function factoryTree(dada,pc)
         ignored[#ignored+1]=a
     end
     if type(list)=="table" and not list.ForEach then
-        for _,a in ipairs(list)do collect(a)end
+        for _,a in ipairs(list)do
+            if type(a)=="userdata" and tostring(a):find("RemoteUnrealParam",1,true) then a=a:get() end
+            collect(a)
+        end
     else list:ForEach(function(_,row)collect(row:get())end)end
     assert(#ignored>=3 and #ignored<160,"incomplete factory equipment inventory")
     for i=2,#ignored do
@@ -151,10 +156,10 @@ local function verifyTree(a,b)
     for k,id in pairs(a)do assert(b[k]==id,"factory equipment changed")end
     for k,id in pairs(b)do assert(a[k]==id,"unexpected new factory part")end
 end
-local function context(root,s,pc)
-    assert(s and s.root==root and same(s.pc,pc) and s.firstAccess and not s.starterUsed and s.newWorld==true,
+local function context(root,s,pc,inspect)
+    assert(s and s.root==root and same(s.pc,pc) and s.firstAccess and not s.starterUsed and (s.newWorld==true or inspect==true),
         "not the first session of this world")
-    assert(s.ready and not s.failed and not s.closed and not next(s.records) and not next(s.rigs),"existing garage")
+    assert(s.ready and not s.failed and not s.closed and not next(s.records or {}) and not next(s.rigs),"existing garage")
     local lib,_,pawn=G.admit(s)
     local p=pos(pawn)
     local anchor
@@ -184,8 +189,8 @@ local function context(root,s,pc)
     local ignored,ids=factoryTree(anchor,pc)
     return lib,pawn,anchor,battery,ignored,ids
 end
-function M.isNew(root,s,pc)
-    local ok,msg=pcall(context,root,s,pc)
+function M.isNew(root,s,pc,inspect)
+    local ok,msg=pcall(context,root,s,pc,inspect)
     if ok then return true end
     return false,tostring(msg)
 end
@@ -207,9 +212,48 @@ local function split(r,target)
     slot:DettachAttachedCarEquipableActor(true)
     assert(not L.item(r,"CarBatteryV2") and not v(battery.ParentCarEquipableV2),"battery did not detach")
     assert(battery:K2_TeleportTo(target,{Pitch=0,Yaw=0,Roll=0}),"unsafe battery position")
+    local mesh=battery.RootMeshComponent
+    if v(mesh) and mesh:IsSimulatingPhysics(FName("None")) then
+        local zero=vec(0,0,0)
+        mesh:K2_SetWorldLocation(target,false,{},true)
+        mesh:SetPhysicsLinearVelocity(zero,false,FName("None"))
+        mesh:SetPhysicsAngularVelocityInDegrees(zero,false,FName("None"))
+        assert(dist(mesh:K2_GetComponentLocation(),target)<35^2,"battery physics position")
+    end
     assert(dist(pos(battery),target)<35^2,"unexpected battery position")
     r.garagePart={key="CarBatteryV2",id=assert(Store.guid(battery.GuidUnique)),pos=pos(battery)}
     r.garageActor=battery
+end
+-- For the native car branch the game's own save system owns the donor.
+-- Never assign a new fault when a tagged vehicle is loaded.
+function M.donorPoint(root,s,pc,model)
+    local lib,pawn,anchor,battery,tree,ids=context(root,s,pc,true)
+    local at,yaw=G.exact(lib,pc,model,anchor,tree)
+    return {car=anchor,at=at,yaw=yaw,drop=battery,tree=tree,ids=ids}
+end
+function M.donorGarage(pc,actor)
+    return station(StaticFindObject("/Script/Engine.Default__KismetSystemLibrary"),pc,actor)
+end
+function M.donorConfigure(s,car,model,battery)
+    local layout=require("standalone_loot").layout(s,model)
+    local r={base=car,layout=layout,sockets=car}
+    local defect=types[tonumber(s.world:sub(-8),16)%(battery and 4 or 3)+1]
+    fill(r,defect)
+    if defect=="loose" then split(r,battery)end
+    return defect
+end
+function M.retire(point)
+    local anchor=point.car
+    assert(v(anchor) and anchor.FromSaveVar==false and not anchor:IsPlayerControlled(),"original car changed")
+    local _,ids=factoryTree(anchor,anchor)
+    verifyTree(point.ids,ids)
+    -- K2_DestroyActor is deferred. IsActorBeingDestroyed can be false on
+    -- the return frame. Keep the completed replacement after this call.
+    anchor:K2_DestroyActor()
+    for i=#point.tree,2,-1 do
+        local a=point.tree[i]
+        pcall(function()if v(a) and not a:IsActorBeingDestroyed() then a:K2_DestroyActor() end end)
+    end
 end
 local function start(root,s,pc,model,defect)
     assert(Store.models[model] and valid[defect],"invalid starter selection")

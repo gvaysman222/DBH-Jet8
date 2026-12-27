@@ -1,4 +1,4 @@
--- Auto-select only the mod's own new-world names. No configuration or roster.
+-- World identity is the DBH GUID. No client spawner, name filter or manual roster.
 -- All calls run on the existing DBH game-thread scheduler.
 local N=require("network")
 local M={}
@@ -75,7 +75,7 @@ function M.open(root,opts)
         token=state.token;controller=pc;api.role=state.role;api.world=state.world
         vehicles=vehicles or opts.vehicles or require("standalone")
         if state.role=="client" then
-            if not peer then peer=require("network_peer").open(root,ue,vehicles) end
+            if not peer then peer=(opts.peer or require("network_peer")).open(root,ue,vehicles) end
             peer:update(pc)
             status(peer.error or (next(peer.cars) and "observer" or "waiting for replicated vehicles"))
             return true

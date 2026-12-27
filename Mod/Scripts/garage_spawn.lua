@@ -1,5 +1,5 @@
 -- Called only by the local command handler, on the game thread.
--- Stock worlds, legacy tests and non-authoritative clients never spawn cars.
+-- Requests are authoritative and scoped to the active world.
 local G={}
 local Store=require("standalone_store")
 local function valid(a)return (type(a)=="userdata" or type(a)=="table") and a:IsValid()end
@@ -34,9 +34,14 @@ end
 local function terrain(lib,pc,x,y,z,ignore)
     local h={}
     if not lib:LineTraceSingle(pc,vec(x,y,z+125),vec(x,y,z-210),0,false,ignore or {},0,h,not ignore,transparent,transparent,0)then return end
-    if h.bStartPenetrating or not h.ImpactNormal or h.ImpactNormal.Z<.98 or not h.ImpactPoint then return end
+    -- UE4SS can read the packed penetration flag as true on a blocking
+    -- floor hit. Reject an actual initial overlap using hit time and depth.
+    if (h.Time and h.Time<=.0001) or (h.PenetrationDepth or 0)>.01
+       or (h.bStartPenetrating and (h.Distance or 0)<.1) or not h.ImpactNormal or h.ImpactNormal.Z<.98 or not h.ImpactPoint then return end
     local component=h.Component and h.Component:get()
-    if not valid(component) or component:GetCollisionObjectType()~=0 then return end
+    if not valid(component) then return end
+    local kind=component:GetCollisionObjectType()
+    if kind~=0 and not (kind==1 and component:GetFullName():find("L_SpawnHouse",1,true)) then return end
     local ground=h.ImpactPoint.Z
     if math.abs(ground-z)>100 then return end
     return ground
@@ -47,7 +52,22 @@ local function occupied(lib,pc,pos,yaw,extent,ignore)
     -- Visibility plus object channels. Some carried props and pawns ignore one of them.
     local blocked=lib:BoxTraceSingle(pc,pos,endPos,extent,rot,0,false,ignore or {},0,{},false,transparent,transparent,0)
     if blocked~=false then return true end
-    return lib:BoxTraceSingleForObjects(pc,pos,endPos,extent,rot,{0,1,2,3,4,5},false,ignore or {},0,{},false,transparent,transparent,0)~=false
+    -- Reverb zones overlap object queries throughout every starting garage.
+    -- Never append them to the factory tree, which is consumed by the swap.
+    local exclusions={}
+    for _,o in ipairs(ignore or {}) do exclusions[#exclusions+1]=o end
+    for _=1,6 do
+        local hit={}
+        if lib:BoxTraceSingleForObjects(pc,pos,endPos,extent,rot,{0,1,2,3,4,5},false,exclusions,0,hit,false,transparent,transparent,0)==false then return false end
+        local m=hit.Component and hit.Component:get()
+        if not valid(m) or m:GetCollisionEnabled()~=1 or m:GetCollisionResponseToChannel(4)~=0 or m:GetCollisionResponseToChannel(2)~=0 then return true end
+        local o=m:GetOwner()
+        if not valid(o)then return true end
+        local class=o:GetClass():GetFullName()
+        if class~="Class /Script/AkAudio.AkReverbZone"and class~="BlueprintGeneratedClass /Game/BP/ConvolutionBox/ConvolutionBox.ConvolutionBox_C"then return true end
+        exclusions[#exclusions+1]=o
+    end
+    return true
 end
 local function location(lib,pc,pawn,s,model,anchor)
     local spec=assert(sizes[model],"unknown model")
@@ -118,8 +138,8 @@ local function spawn(s,model,runtime)
     assert(sizes[model],"unknown vehicle")
     local a=pawn:K2_GetActorLocation()
     for id,r in pairs(s.rigs)do
-        if r.model==model and valid(r.base)then
-            local p=r.base:K2_GetActorLocation()
+        if r.model==model and valid(r.base or r.car)then
+            local p=(r.base or r.car):K2_GetActorLocation()
             if (p.X-a.X)^2+(p.Y-a.Y)^2+(p.Z-a.Z)^2<800^2 then
                 return nil,"already nearby "..id
             end
@@ -128,7 +148,7 @@ local function spawn(s,model,runtime)
     local pos,yaw=location(lib,pc,pawn,s,model)
     local r,err=s:spawn(model,pos,yaw)
     if r then
-        print(("[Jet8-garage] %s %s x=%.1f y=%.1f z=%.1f yaw=%.1f\n"):format(model,r.id,pos.X,pos.Y,pos.Z,yaw))
+        print(("[Jet8-garage] %s %s x=%.1f y=%.1f z=%.1f yaw=%.1f\n"):format(model,r.id or Store.guid(r.car.GuidGarage)or "pending",pos.X,pos.Y,pos.Z,yaw))
     end
     return r,err
 end
@@ -147,7 +167,7 @@ function G.exact(lib,pc,model,dada,ignore)
     local function support(x,y)
         local p=point(x,y,a.Z)
         local z=terrain(lib,pc,p.X,p.Y,a.Z,ignore)
-        assert(z,"unsupported starter position")
+        assert(z,("unsupported starter position %s %s"):format(x,y))
         top=math.max(top,z);low=math.min(low,z)
     end
     support(0,0)
@@ -170,7 +190,7 @@ function G.exact(lib,pc,model,dada,ignore)
                 local x,y=p.X-a.X,p.Y-a.Y
                 local pad=name=="VehicleSystemBase" and 235 or 32
                 assert(math.abs(x*co+y*si-offset)>hx+pad or math.abs(y*co-x*si)>hy+pad or
-                    p.Z<low-25 or p.Z>top+spec[4]+50,"unrelated actor near starter")
+                    p.Z<low-25 or p.Z>top+spec[4]+50,"unrelated actor near starter "..tostring(o.GetFName and o:GetFName():ToString() or "object"))
             end
         end
     end
@@ -185,3 +205,4 @@ function G.spawn(s,model,runtime)
     return r,err
 end
 return G
+

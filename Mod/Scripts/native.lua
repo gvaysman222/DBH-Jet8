@@ -131,7 +131,7 @@ local function align(obj)
         local l=m.RelativeLocation
         local x,z=51.9/factor,-29.4/factor
         local car=a:GetAttachParentActor()
-        local roof=valid(car) and require("fleet").roof(car)
+        local roof=valid(car) and (package.loaded.donor_session or require("fleet")).roof(car)
         if roof then
             -- Express the complete pose in the body frame. Roader's socket has
             -- its own pitch and scale. The item's root stays in the stock slot.
