@@ -113,6 +113,10 @@ local function spawn(root,pc,location)
         if network then
             actor:SetReplicates(true)
             actor:SetReplicateMovement(true)
+            if valid(pivot) and pivot.SetIsReplicated then
+                local ok=pcall(function()pivot:SetIsReplicated(true)end)
+                if not ok then log("Jet8 root replication unavailable")end
+            end
             if actor.GuidUnique.A~=require("network").jetPrefix then log("native item GUID changed during spawn") end
         end
     end)
@@ -178,10 +182,10 @@ local function align(obj)
         log("removed "..obj.id)
     end
 end
-local function attachFX(actor,cls,y,z,r)
+local function attachFX(actor,cls,y,z,r,parent)
     local o=actor:AddComponentByClass(StaticFindObject(cls),true,tm(scale(0)),false)
     if not valid(o) then return end
-    if not o:K2_AttachToComponent(actor.RootMeshComponent,FName("None"),0,0,0,false) then return end
+    if not o:K2_AttachToComponent(parent or actor.RootMeshComponent,FName("None"),0,0,0,false) then o:K2_DestroyComponent(o);return end
     relative(o,vec(0,y,z),r,1)
     return o
 end
@@ -192,7 +196,7 @@ local function warm(obj)
     local ref=StaticFindObject("/Game/BP/CarsV2/System/Actors/Flight/BP_FlightReactor.BP_FlightReactor_C:ReactorNiagara_GEN_VARIABLE")
     if valid(s) then
         local r=valid(ref) and ref.RelativeRotation or rot(90,90,0)
-        local flame=attachFX(actor,"/Script/Niagara.NiagaraComponent",-85,39,rot(r.Yaw,r.Pitch,r.Roll))
+        local flame=attachFX(actor,"/Script/Niagara.NiagaraComponent",-85,39,rot(r.Yaw,r.Pitch,r.Roll),obj.visual)
         if valid(flame) then
             flame:SetRelativeScale3D(vec(1.4,1.4,3.0))
             flame:SetAsset(s,true)
@@ -200,7 +204,7 @@ local function warm(obj)
             obj.flame=flame
         end
     end
-    local lamp=attachFX(actor,"/Script/Engine.PointLightComponent",-91,39,rot())
+    local lamp=attachFX(actor,"/Script/Engine.PointLightComponent",-91,39,rot(),obj.visual)
     if valid(lamp) then
         lamp:SetIntensity(0)
         lamp:SetLightColor({R=1,G=.14,B=.018,A=1},false)
@@ -262,6 +266,9 @@ local function eject(obj,car,name,side,up,back,spin)
     m:SetPhysicsAngularVelocityInDegrees(vec(spin,spin*.65,-spin*.45),false,FName("None"))
     log("separation "..name.." physics="..tostring(m:IsSimulatingPhysics(FName("None"))))
 end
+M.paint=paint
+M.warm=warm
+M.loadMesh=glb
 function M.open(root,world,host)
     local known={}
     local api={}
@@ -310,8 +317,32 @@ function M.open(root,world,host)
             if not obj.mounted then clear(obj);host.detach(obj.id) end
         end
     end
-    function api.refresh()
-        -- Never walk the global item pool. Only already registered items need adjustment.
+    function api.each(fn)
+        for id,entry in pairs(known)do
+            if valid(entry.actor) and not entry.disposed then
+                local state=host.get(id)
+                local phase=entry.fired and 3 or state=="warming" and 2 or state=="charged" and 1 or 4
+                fn(entry.actor,phase,(phase==2 or phase==3) and entry.ignition or 0)
+            end
+        end
+    end
+    local restoreAt=0
+    function api.refresh(pc,cooperative)
+        -- Only ledger entries may be rebound. Never claim a stock reactor.
+        if cooperative and valid(pc) and pc:HasAuthority()then
+            local time=require("coop_id").clock(pc)
+            if time>=restoreAt then
+                restoreAt=time+5000
+                for _,a in ipairs(FindAllOf("CarItemEquipableActor_C")or{})do
+                    if valid(a) and a.CarPart==108 and a:HasAuthority() and same(a:GetWorld(),pc:GetWorld())then
+                        local id=guid(a.GuidUnique)
+                        if id and host.get(id) and (not known[id]or not valid(known[id].actor))then
+                            track(a,id)
+                        end
+                    end
+                end
+            end
+        end
         for id,entry in pairs(known) do
             if valid(entry.actor) then
                 if not require("park_idle").skipJet(entry) then align(entry) end

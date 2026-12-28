@@ -2,6 +2,7 @@ local L=require("standalone_layout")
 local Store=require("standalone_store")
 local V=require("standalone_visual")
 local M={}
+local Classes=require("vehicle_classes")
 local function valid(o)return o and o:IsValid()end
 function M.layout(s,model)
     assert(Store.models[model],"unsupported part family")
@@ -30,7 +31,9 @@ end
 function M.spawn(s,model,key,pos,yaw)
     local layout=M.layout(s,model)
     local q=assert(M.catalog(s,model)[key],"unknown loot slot")
-    local cls=StaticFindObject(q.class)
+    local def=Classes.enabled(s.root) and Classes.items[model][key]
+    local cls
+    if def then cls=Classes.load(def) else cls=StaticFindObject(q.class)end
     assert(valid(cls),"part class unavailable")
     assert(math.abs(pos.X)<1e10 and math.abs(pos.Y)<1e10 and math.abs(pos.Z)<1e10 and math.abs(yaw or 0)<3600)
     local a=math.rad(yaw or 0)/2
@@ -48,6 +51,7 @@ function M.spawn(s,model,key,pos,yaw)
         local id=assert(Store.guid(actor.GuidUnique),"loot GUID")
         if key~="CarStarterV2" and key~="CarDashboardV2" then V.start(s.root,r) end
         s.loot=s.loot or {};s.loot[id]=r
+        if s.sync then pcall(s.sync.register,s.sync,r) end
     end)
     if not ok then V.release(r);if valid(actor) then actor:K2_DestroyActor() end;error(e)end
     return actor

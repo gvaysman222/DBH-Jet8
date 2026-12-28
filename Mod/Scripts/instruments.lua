@@ -30,7 +30,22 @@ local function signal(entry,side,on)
     mat:SetVectorParameterValue(FName("Emissive Color"),on and {R=.025,G=1.5,B=.41,A=1} or {R=0,G=0,B=0,A=1})
     entry[side.."On"]=on
 end
-function C.attach(root,car,model,origin)
+function C.attach(root,car,model,origin,peer)
+    local cache=peer and {} or assemblies
+    local function dispose(entry)
+        if not entry then return end
+        for _,k in ipairs({"matiz","lcPanel"})do
+            if entry[k] then table.insert(entry.created,entry[k].mesh) end
+        end
+        for i=#entry.created,1,-1 do
+            local m=entry.created[i]
+            if v(m)then pcall(function()m:K2_DestroyComponent(m)end)end
+        end
+        for _,t in ipairs(entry.native)do
+            if v(t[1])then t[1]:SetVisibility(t[2],false);t[1]:SetHiddenInGame(t[3],false)end
+        end
+        entry.owner=nil
+    end
     if type(car)=='table' and rawget(car,"car") and car.model then
         local rig=car;car,model,origin=rig.car,rig.model,rig.origin
     end
@@ -56,6 +71,7 @@ function C.attach(root,car,model,origin)
             if math.abs(p.X-pos.X)+math.abs(p.Y-pos.Y)+math.abs(p.Z-pos.Z)>.05 or
                 math.abs(r.Yaw-angle.Yaw)+math.abs(r.Pitch)+math.abs(r.Roll-angle.Roll)>.15 then move(m,pos,angle) end
         end
+        if peer then return end
         local socket=car.CarDashboardV2
         socket.CanBeRemoved=true
         local a,b=socket:K2_GetComponentLocation(),m:K2_GetComponentLocation()
@@ -87,28 +103,31 @@ function C.attach(root,car,model,origin)
         entry.lit=nil;entry.number=nil
     end
     local function install(item)
-        for id,old in pairs(assemblies) do
-            if not v(old.host) or not v(old.Instrument) then assemblies[id]=nil end
+        for id,old in pairs(cache) do
+            if not v(old.host) or not v(old.Instrument) then if peer then dispose(old)end;cache[id]=nil end
         end
-        local entry=assemblies[item:GetAddress()]
+        local entry=cache[item:GetAddress()]
         if not entry or not same(entry.host,item) then
             local library=StaticFindObject("/Script/glTFRuntime.Default__glTFRuntimeFunctionLibrary")
             local file=library:glTFLoadAssetFromFilename(root.."Cars/"..spec.file,false,{SceneScale=100,bAllowExternalFiles=false})
             assert(v(file),"no gauges")
-            entry={host=item,lit=nil,materials={},segments={},donor={},lc=lc,sourceModel=model}
+            entry={host=item,lit=nil,materials={},segments={},donor={},lc=lc,sourceModel=model,created={},native={}}
+            if peer then cache[item:GetAddress()]=entry end
             for _,x in ipairs(item:K2_GetComponentsByClass(cls("StaticMeshComponent"))) do
                 local m=x:get()
                 if v(m) and v(m.StaticMesh) and not m.StaticMesh:GetFullName():find("/Engine/Transient") then
                     entry.donor[#entry.donor+1]=m
+                    if peer then table.insert(entry.native,{m,m:IsVisible(),m.bHiddenInGame})end
                     visible(m,false)
                 end
             end
             local base=StaticFindObject("/Game/Environments/Materials/Master/M_Colors.M_Colors")
             for _,n in ipairs(spec.nodes) do
                 local body=n.name=="Instrument"
-                local mesh=file:LoadStaticMesh(n.mesh,{bBuildSimpleCollision=body,bAllowCPUAccess=true})
+                local mesh=file:LoadStaticMesh(n.mesh,{bBuildSimpleCollision=body and not peer,bAllowCPUAccess=true})
                 assert(v(mesh),"no dial "..n.name)
                 local m=add(item,"StaticMeshComponent",body and car.VehicleMesh or entry.Instrument,vec(-n.y,n.x,n.z),rot(0,0,0))
+                if peer then table.insert(entry.created,m)end
                 assert(m:SetStaticMesh(mesh));entry[n.name]=m
                 for i,idx in ipairs(n.slots) do
                     local p=spec.palette[idx]
@@ -124,15 +143,18 @@ function C.attach(root,car,model,origin)
                 end
             end
             local m=entry.Instrument
+            if not peer then
             m:SetCollisionObjectType(16)
             m:SetCollisionResponseToAllChannels(2)
             for _,i in ipairs({2,4,6,20,22,26}) do m:SetCollisionResponseToChannel(i,0) end
             m:SetCollisionEnabled(1)
+            end
             entry.lamp=add(item,"PointLightComponent",m,vec(0,-4,1),rot(0,0,0))
+            if peer then table.insert(entry.created,entry.lamp)end
             entry.lamp:SetIntensity(0)
             entry.lamp:SetAttenuationRadius(16)
             entry.lamp:SetLightColor({R=.55,G=.78,B=1,A=1},false)
-            assemblies[item:GetAddress()]=entry
+            cache[item:GetAddress()]=entry
         end
         move(entry.Instrument,pos,angle)
         entry.Instrument:SetRelativeScale3D(vec(cfg[5],1,1))
@@ -145,8 +167,18 @@ function C.attach(root,car,model,origin)
     local function tick()
         if not v(car) or not v(car.VehicleMesh) or not v(car.CarDashboardV2) then return end
         local item=car.CarDashboardV2.AttachedCarEquipableActor
+        if peer then
+            local slot=peer.sockets.CarDashboardV2
+            if not slot or not same(item,slot.AttachedCarEquipableActor) then item=nil end
+        end
         if active and (not same(item,active.host) or not v(active.Instrument)) then
-            release(active);last,active=nil,nil
+            if peer then
+                local old=active
+                selectDashboard(nil)
+                for id,e in pairs(cache)do if e==old then cache[id]=nil end end
+                dispose(old)
+            else release(active)end
+            last,active=nil,nil
         end
         if not v(item) then return end
         if item:GetAddress()~=last then
@@ -154,13 +186,23 @@ function C.attach(root,car,model,origin)
         else seated(active) end
         local motor=car.CarMotorV2.AttachedCarEquipableActor
         local battery=car.CarBatteryV2.AttachedCarEquipableActor
+        local remote=peer and peer.telemetry
+        active.telemetry=remote
         local powered=v(battery) and battery.CapacityLeft>0
         local leftOn,rightOn=require("blink").read(car)
+        if remote then
+            powered=true
+            leftOn,rightOn=(remote[6]&8)~=0,(remote[6]&16)~=0
+        end
         signal(active,"left",not not (powered and leftOn))
         signal(active,"right",not not (powered and rightOn))
         local kph,rpm,running=motion.read(car,motor,battery)
         local beam=car["Light Beam"]
         local on=not not (running and type(beam)=="number" and beam>0)
+        if remote then
+            kph,rpm,running=remote[2]/10,remote[3],(remote[6]&1)~=0
+            on=running and (remote[6]&4)~=0
+        end
         if active.lc then
             local tank=car.CarTankGasV2.AttachedCarEquipableActor
             local fuel=0
@@ -168,7 +210,8 @@ function C.attach(root,car,model,origin)
                 local t=tank.ItemTankComponent
                 fuel=math.max(0,math.min(1,t.ActualQuantity/math.max(.01,t.MaxQuantity)))
             end
-            local temp=running and math.max(0,math.min(1,motor.Heat/160)) or 0
+            if remote and running then fuel=remote[4]/1000 end
+            local temp=running and math.max(0,math.min(1,(remote and remote[5] or motor.Heat)/160)) or 0
             active.FuelNeedle:K2_SetRelativeRotation(rot(128-76*fuel,0,0),false,{},true)
             active.TempNeedle:K2_SetRelativeRotation(rot(-128+76*temp,0,0),false,{},true)
             local number=running and math.min(999,math.floor(kph+.5)) or -1
@@ -204,12 +247,17 @@ function C.attach(root,car,model,origin)
         active.kph,active.rpm=kph,rpm
         return active
     end
-    local slow=require("matiz_display").attach(root,{car=car,model=model},tick)
+    local slow=require("matiz_display").attach(root,{car=car,model=model,peerPriora=peer and model=="Priora_game"},tick)
     return function()
         local entry=slow()
         selectDashboard(entry)
         return entry
-    end,fast
+    end,fast,function()
+        if not peer then return end
+        selectDashboard(nil)
+        for id,e in pairs(cache)do dispose(e);cache[id]=nil end
+        active,last=nil,nil
+    end
 end
 return C
 

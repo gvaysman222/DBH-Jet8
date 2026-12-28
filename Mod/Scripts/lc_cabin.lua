@@ -70,6 +70,16 @@ local function indicators(d,car,entry)
     end
     local fault=not not (running and (entry.host["Is Motor Warning On"]==true or motor.IsHeatLimit==true))
     local brake=running and car.HandbrakeApplied==true
+    local remote=entry.telemetry
+    if remote then
+        local flags=remote[6]
+        running=(flags&1)~=0
+        lit=running and (flags&4)~=0
+        beam=lit and 1 or 0
+        fault=running and (flags&32)~=0
+        brake=running and (flags&2)~=0
+        fuel=running and remote[4]/1000 or nil
+    end
     local low=fuel and fuel<=.125
     local bars=fuel and math.ceil(8*fuel) or 0
     local left,right=entry.leftOn==true,entry.rightOn==true
@@ -173,6 +183,21 @@ local function radioUpdate(r,make)
     end
     station(q,a)
 end
+function M.peerRadio(root)
+    local make=load(root)
+    local screen,part
+    return function(p)
+        if part~=p then
+            if screen and v(screen.mesh)then screen.mesh:K2_DestroyComponent(screen.mesh)end
+            part,screen=nil,nil
+            if p and v(p.mesh) and v(p.item)then
+                screen=make(2,p.item,p.mesh,vec(0,.852,.77),tilt)
+                part=p
+            end
+        end
+        if screen and v(screen.mesh)and v(part.item)then station(screen,part.item)end
+    end
+end
 function M.attach(root,r)
     if r.model~="LC200_game" then return function()end end
     if r.lcCabinTick then return r.lcCabinTick end
@@ -212,7 +237,7 @@ function M.attach(root,r)
             local ok,err=pcall(updateDials,entry)
             if not ok then dialError=true;log("instrument error "..tostring(err)) end
         end
-        if not radioError then
+        if not r.donorPeer and not radioError then
             local ok,err=pcall(radioUpdate,r,make)
             if not ok then radioError=true;log("radio error "..tostring(err)) end
         end

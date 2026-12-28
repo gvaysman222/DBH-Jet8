@@ -108,7 +108,8 @@ function U.showJet(root,a,car,model)
     local pos=vec(0,0,0)
     if car then
         local data=assert(loadfile(root.."Cars/roof_surface.lua","t",{}))()[model]
-        pos=vec(data.jet[1],0,data.jet[2])
+        if data then pos=vec(data.jet[1],0,data.jet[2])
+        else parent=a.RootComponent;pos=vec(51.9,0,-29.4)end
     end
     local o=a:AddComponentByClass(StaticFindObject("/Script/Engine.StaticMeshComponent"),true,
         {Translation=pos,Rotation={X=0,Y=0,Z=0,W=1},Scale3D=vec(1,1,1)},false)
@@ -118,10 +119,11 @@ function U.showJet(root,a,car,model)
         assert(o:SetStaticMesh(mesh) and o:K2_AttachToComponent(parent,FName("None"),0,0,0,false))
         o:K2_SetRelativeLocationAndRotation(pos,{Pitch=0,Yaw=-90,Roll=0},false,{},true)
         o:SetWorldScale3D(vec(1.5,1.5,1.5))
+        require("native").paint(o)
     end)
     local function release()if v(o) then o:SetVisibility(false,false);o:K2_DestroyComponent(o) end end
     if not ok then release();return end
-    return release
+    return release,o
 end
 U.valid=v;U.same=same
 return U

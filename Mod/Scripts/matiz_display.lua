@@ -57,7 +57,12 @@ local function draw(d,running,lit,fuel,fault,brake)
     paint(6,lit and blue,lit)
     for i=1,8 do paint(6+i,i<=bars and (low and amber or green),lit or low) end
 end
-local function update(d,car,host)
+local function update(d,car,host,remote)
+    if remote then
+        local flags=remote[6]
+        local on=(flags&1)~=0
+        return draw(d,on,on and (flags&4)~=0,on and remote[4]/1000 or nil,on and (flags&32)~=0,on and (flags&2)~=0)
+    end
     local battery=car.CarBatteryV2.AttachedCarEquipableActor
     local motor=car.CarMotorV2.AttachedCarEquipableActor
     local running=not not (v(battery) and battery.CapacityLeft>0 and v(motor) and motor.IsStart)
@@ -82,9 +87,9 @@ function M.attach(root,rig,original)
         end
         previous=entry
         if not entry or not v(entry.Instrument) or not v(entry.host) then return end
-        if not entry.matiz and (entry.sourceModel or rig.model)=="Matiz_game" and not entry.lc and
+        if not entry.matiz and ((entry.sourceModel or rig.model)=="Matiz_game" or rig.peerPriora) and not entry.lc and
             entry.Instrument:GetNumMaterials()==11 then fit(root,entry) end
-        if entry.matiz and v(entry.matiz.mesh) then update(entry.matiz,rig.car,entry.host) end
+        if entry.matiz and v(entry.matiz.mesh) then update(entry.matiz,rig.car,entry.host,entry.telemetry) end
     end
     return function()
         local entry=tick()

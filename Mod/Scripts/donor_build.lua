@@ -1,5 +1,6 @@
 -- Native donor creation, based on parking.lua. No timers or direct save edits.
 local D={}
+local Classes=require("vehicle_classes")
 local Store=require("standalone_store")
 local family={Matiz_game="LadaCarNew",Priora_game="LadaCarNew",LC200_game="Roader"}
 local pending={}
@@ -8,7 +9,7 @@ local function v(o)return (type(o)=="userdata" or type(o)=="table")and o:IsValid
 local function same(a,b)return v(a) and v(b) and a:GetAddress()==b:GetAddress()end
 local function klass(c)return c:GetClass():GetFName():ToString()end
 local function allowed(c,model)
-    return v(c) and family[model] and klass(c)==family[model].."_C"
+    return v(c) and family[model] and (klass(c)==family[model].."_C" or Classes.vehicle(c)==model)
 end
 local function record(c,own)
     local key=c:GetAddress()
@@ -49,7 +50,7 @@ local function children(q)
     end) end
 end
 function D.hide(c)
-    if not v(c) or (klass(c)~="LadaCarNew_C" and klass(c)~="Roader_C") then return false,"unexpected donor"end
+    if not v(c) or (klass(c)~="LadaCarNew_C" and klass(c)~="Roader_C" and not Classes.vehicle(c)) then return false,"unexpected donor"end
     local q=record(c)
     hide(q,c,q.ours)
     local ok,err=pcall(children,q)
@@ -68,7 +69,12 @@ end
 function D.create(root,pc,model,pos,yaw,network)
     local name=family[model]
     if not name or not v(pc)or not pc:HasAuthority() then return nil,"server required or model unavailable"end
-    local class=StaticFindObject("/Game/BP/CarsV2/"..name.."."..name.."_C")
+    local class,parts
+    if Classes.enabled(root) then
+        local ok,res,plan=pcall(Classes.prepare,model)
+        if not ok then return nil,tostring(res)end
+        class,parts=res,plan
+    else class=StaticFindObject("/Game/BP/CarsV2/"..name.."."..name.."_C") end
     if not v(class)then return nil,"missing class "..name end
     local stat=StaticFindObject("/Script/Engine.Default__GameplayStatics")
     local a=math.rad(yaw or 0)*.5
@@ -80,11 +86,16 @@ function D.create(root,pc,model,pos,yaw,network)
     local ok,err=pcall(function()
         hide(q,c,true)
         c.SpawnWithOriginalPart=true
-        c.Spawnchild=true
+        c.Spawnchild=not parts
+        q.classes=parts
         c.GuidGarage=StaticFindObject("/Script/Engine.Default__KismetGuidLibrary"):NewGuid()
         local id=assert(D.mark(c,model))
         stat:FinishSpawningActor(c,tr,1)
         assert(allowed(c,model),"lost donor")
+        if parts then
+            assert(Classes.vehicle(c)==model,"unexpected vehicle class")
+            Classes.defaults(c,parts)
+        end
         if Store.guid(c.GuidGarage)~=id then c.GuidGarage=Store.struct(id)end
         assert(Store.guid(c.GuidGarage)==id,"donor identity changed")
         if q.network then c:SetReplicates(true);c:SetReplicateMovement(true)end
@@ -143,7 +154,7 @@ local function check(c,model,complete)
         if not v(item) and full and settled and mature and added<8 then
             -- InitialCarEquipableActorClass can be randomized independently
             -- on each hub. Use the model's matching rim on fresh builds.
-            local class=key:match("^CarWheel[FB][LR]$") and path and StaticFindObject(path)
+            local class=(not nested and q.classes and q.classes[key]) or key:match("^CarWheel[FB][LR]$") and path and StaticFindObject(path)
             if not v(class)then class=s.InitialCarEquipableActorClass end
             if not v(class)then class=s.CarEquipableActorClass end
             if not v(class) and path then class=StaticFindObject(path)end
@@ -156,6 +167,9 @@ local function check(c,model,complete)
             end
         end
         if v(item) then
+            if full and not nested and q.classes and q.classes[key] then
+                assert(same(item:GetClass(),q.classes[key]),"unexpected factory class "..key)
+            end
             hide(q,item,false)
             if same(item:GetAttachParentActor(),owner) and same(item.ParentCarEquipableV2,s) and v(item.RootMeshComponent)then
                 identities[#identities+1]=tostring(item:GetAddress())

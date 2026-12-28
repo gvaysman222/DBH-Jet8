@@ -1,6 +1,7 @@
 -- DBH owns the vehicle actors, native parts, interactions, physics and save.
 -- Only newly ordered or positively identified vehicles get the development kit.
 local S={}
+local Classes=require("vehicle_classes")
 local Session={}
 Session.__index=Session
 local D=require("donor_build")
@@ -16,6 +17,8 @@ local function family(c)return c:GetClass():GetFName():ToString()end
 local function guess(c,registry)
     local id=Store.guid(c.GuidGarage)
     if not id then return end
+    local native=Classes.vehicle(c)
+    if native then return native,id end
     local model=registry[id]
     if not model then
         for n,t in pairs(Store.tags)do if id:sub(1,8)==t then model=n end end
@@ -47,13 +50,14 @@ local function bind(s,q)
         end
     end
     s.rigs[id]=rig
+    if s.sync then pcall(s.sync.register,s.sync,rig);s.sync.scan=0 end
     if not q.restore then
         s.registry[id]=q.model
         local file=io.open(s.path,"a")
         if file then file:write(id.." "..q.model.."\n");file:close()end
     end
     D.reveal(c)
-    if s.role=="host" then
+    if s.role=="host" and not Classes.vehicle(c) then
         local ok,res=pcall(require("donor_marker").publish,c,q.model)
         log("marker "..q.model.." "..(ok and tostring(res)or "error "..tostring(res)))
     end
@@ -89,7 +93,7 @@ local function scan(s)
             s.rigs[id]=nil
         end
     end
-    for _,k in ipairs({"LadaCarNew_C","Roader_C"})do
+    for _,k in ipairs(Classes.families)do
         for _,c in ipairs(FindAllOf(k)or{})do
             if v(c) and same(c:GetWorld(),s.level) and c:HasAuthority() and not c:IsPlayerControlled() then
                 local a=c:GetAddress()
@@ -139,14 +143,15 @@ local function populate(s,model,active)
             end
         end
     end
-    if starter then
+    if starter and not Classes.enabled(s.root) then
         local c=starter.car
         if not active or not v(c.CarSeatDriver) then return nil,"waiting for seat"end
         return enqueue(s,starter)
     end
-    if model~="LC200_game"then return nil,"waiting for Dada"end
+    if model~="LC200_game" and not Classes.enabled(s.root)then return nil,"waiting for Dada"end
     -- Build 27519596 can reset CurrentStartCar during travel. Only in a
     -- confirmed new garage, keep the original until the Roader is complete.
+    if Classes.enabled(s.root)then Classes.prepare(model)end
     local old=Starter.donorPoint(s.root,s,pc,model)
     old.enabled={}
     local q={model=model,created=true,starter=true,old=old,drop=old.drop}
@@ -227,6 +232,7 @@ function Session:spawnPart(model,key,p,yaw)
 end
 function Session:close()
     self.closed=true
+    if self.sync then self.sync:close();self.sync=nil end
     if current==self then current=nil end
     for _,q in pairs(self.jobs)do pcall(rollback,q)end
     for _,r in pairs(self.rigs)do
@@ -281,7 +287,18 @@ function S.start(root,jet,runtime)
                 s:starter(menu,gi)
             end
         end
-        if current and not current.closed then current:fast()end
+        if current and not current.closed then
+            current:fast()
+            if runtime.role=="host" and runtime:host()==current then
+                if not current.sync then current.sync=require("coop_host").new(current)end
+                local now=require("coop_id").clock(current.pc)
+                if now>=(current.nextSync or 0)or current.syncDirty then
+                    current.nextSync=now+80;current.syncDirty=nil
+                    current.sync:step(now,jet)
+                end
+            end
+        end
+        if runtime.role=="client"then runtime:clientFast()end
     end
     LoopInGameThreadWithDelay(15,function()
         local ok,e=pcall(tick)

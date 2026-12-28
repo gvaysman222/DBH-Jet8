@@ -48,6 +48,7 @@ function M.new(car)
         local motor=car.CarMotorV2.AttachedCarEquipableActor
         local battery=car.CarBatteryV2.AttachedCarEquipableActor
         local speed,rpm=M.read(car,motor,battery)
+        if current.telemetry then speed=current.telemetry[2]/10;rpm=current.telemetry[3] end
         local a,b=current.shownKph or 0,current.shownRpm or 0
         local x=approach(a,speed,dt,.090,240)
         local y=approach(b,rpm,dt,.070,8000)

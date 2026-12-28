@@ -39,23 +39,36 @@ function V.start(root,r)
         add("LC200_wheels");add("LC200LOD");add("LC200RimLOD");r.lcDirect=true
     elseif r.model=="Priora_game" then add("PrioraBay")
     else add("MatizBody");add("MatizBay");add("MatizMotor") end
-    local function render(name,owner,key)
+    local function render(name,owner,key,replacement)
+        local reused=key and r.pool and r.pool.take(owner,name,key)
+        if reused then
+            local n=map[name].n
+            reused.slot=key;reused.node=n;reused.lastYaw=nil;reused.geometry=replacement;reused.finishSeq=nil
+            r.parts[name]=reused
+            local m=reused.mesh
+            assert(m:K2_AttachToComponent(car.VehicleMesh,FName("None"),0,0,0,false))
+            m:K2_SetRelativeLocationAndRotation(vec(n.x,n.y,n.z),axis,false,{},true)
+            assert(m:K2_AttachToComponent(owner.RootMeshComponent,FName("None"),1,1,1,false))
+            return
+        end
         local src=map[name]
-        local data=source[src.file]
+        local seat=name:find("^Seat_") and require("vehicle_classes").seat(root,owner)
+        local geometry=replacement or seat or src
+        local data=source[geometry.file]
         if not v(data) then
-            data=lib:glTFLoadAssetFromFilename(root.."Cars/"..src.file,false,{SceneScale=100,bAllowExternalFiles=false})
-            assert(v(data),src.file);source[src.file]=data
+            data=lib:glTFLoadAssetFromFilename(root.."Cars/"..geometry.file,false,{SceneScale=100,bAllowExternalFiles=false})
+            assert(v(data),geometry.file);source[geometry.file]=data
         end
         local n=src.n
-        local geo=data:LoadStaticMesh(n.mesh,{bAllowCPUAccess=true,bBuildSimpleCollision=false,bBuildComplexCollision=false})
+        local geo=data:LoadStaticMesh(geometry.n.mesh,{bAllowCPUAccess=true,bBuildSimpleCollision=false,bBuildComplexCollision=false})
         assert(v(geo),name)
         local m=owner:AddComponentByClass(sc,true,tm(),false)
         assert(v(m),"component "..name)
-        local p={mesh=m,node=n,item=owner,slot=key,hidden={}}
+        local p={mesh=m,node=n,item=owner,slot=key,hidden={},geometry=replacement}
         r.parts[name]=p
         m:SetMobility(2);m:SetGenerateOverlapEvents(false);m:SetCollisionEnabled(0)
         assert(m:SetStaticMesh(geo))
-        paint(m,n,src.palette)
+        paint(m,geometry.n,geometry.palette)
         assert(m:K2_AttachToComponent(r.loose and owner.RootMeshComponent or car.VehicleMesh,FName("None"),0,0,0,false))
         local wheel=name:find("^Tire_")or name:find("^Rim_")
         local y=wheel and lc and (n.y<0 and -81 or 81) or n.y
@@ -79,6 +92,18 @@ function V.start(root,r)
             end
         end
     end
+    -- Two phases handle transfers in either scan order, including a seat
+    -- removed from one vehicle and installed in another on the same tick.
+    if r.pool then
+        function r.withdraw()
+            for name,p in pairs(r.parts)do
+                if p.slot and not same(p.item,L.item(r,p.slot))then
+                    if not r.pool.keep(p,name)then remove(p)end
+                    r.parts[name]=nil
+                end
+            end
+        end
+    end
     local function redraw()
         local changed=false
         for _,name in ipairs(order)do
@@ -88,13 +113,24 @@ function V.start(root,r)
                 if r.loose then owner=key==r.loose and car or nil
                 elseif key then owner=L.item(r,key) end
                 local p=r.parts[name]
-                if p and (not same(p.item,owner) or not v(p.mesh))then
+                local replacement
+                if key and r.net and v(owner)then
+                    replacement=require("coop_geometry").source(root,r,owner,name,key)
+                end
+                if p and (not same(p.item,owner) or not v(p.mesh) or (replacement and p.geometry~=replacement))then
                     remove(p);r.parts[name]=nil;p=nil;changed=true
                 end
                 -- A vacant slot must not leave a permanent model on the chassis.
                 if not p and v(owner) then
-                    render(name,owner,key)
+                    render(name,owner,key,replacement)
                     changed=true
+                elseif p and r.donorPeer then
+                    for _,t in ipairs(p.hidden)do
+                        local m=t[1]
+                        if v(m)and (m:IsVisible()or not m.bHiddenInGame)then
+                            m:SetVisibility(false,false);m:SetHiddenInGame(true,false)
+                        end
+                    end
                 end
             end
         end

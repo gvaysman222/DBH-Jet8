@@ -315,14 +315,19 @@ function M.fit(root,car,model)
         local query=light or (n=="Hatch" and not matiz) or n=="FuelDoor" or n=="Trunk" or (n=="Hood" and model~="Priora_game") or
             n:find("^Pedal") or n=="Shifter" or n=="Handbrake" or n=="Radio"
         local file=assets[n];local src=file and file.source or data
-        local asset=src:LoadStaticMesh(node.mesh,{bAllowCPUAccess=true,bBuildSimpleCollision=query and true or false,bBuildComplexCollision=false})
+        local seat=n:find("^Seat_") and require("vehicle_classes").seat(root,host)
+        if seat then
+            src=lib:glTFLoadAssetFromFilename(root.."Cars/"..seat.file,false,{SceneScale=100,bAllowExternalFiles=false})
+            assert(v(src),"seat source")
+        end
+        local asset=src:LoadStaticMesh(seat and seat.n.mesh or node.mesh,{bAllowCPUAccess=true,bBuildSimpleCollision=query and true or false,bBuildComplexCollision=false})
         assert(v(asset),"mesh "..n)
         local m=host:AddComponentByClass(sc,true,{Translation=vec(0,0,0),Rotation={X=0,Y=0,Z=0,W=1},Scale3D=vec(1,1,1)},false)
         assert(v(m),"attach "..n)
         parts[n]={mesh=m,item=host,slot=path,node=node}
         m:SetMobility(2);m:SetCollisionEnabled(0);m:SetGenerateOverlapEvents(false)
         assert(m:SetStaticMesh(asset))
-        color(m,node,file and file.palette or spec.palette)
+        color(m,seat and seat.n or node,seat and seat.palette or (file and file.palette or spec.palette))
         assert(m:K2_AttachToComponent(car.VehicleMesh,FName("None"),0,0,0,false))
         m:K2_SetRelativeLocationAndRotation(vec(node.x,node.y,node.z),{Pitch=0,Yaw=-90,Roll=0},false,{},true)
         m:SetRelativeScale3D(vec(1,sx,1))

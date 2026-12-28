@@ -168,6 +168,21 @@ end
 -- instruments.lua already updates a mounted 14-slot cassette on both
 -- versions of the compact twin-dial panel. Keep its ownership and release
 -- code, including when a dashboard is swapped between different vehicles.
+function M.peerRadio(root)
+    local make=load(root)
+    local screen,part
+    return function(p)
+        if part~=p then
+            if screen and v(screen.mesh)then screen.mesh:K2_DestroyComponent(screen.mesh)end
+            part,screen=nil,nil
+            if p and v(p.mesh) and v(p.item)then
+                screen=make(1,p.item,p.mesh,vec(0,.50,-.13),tilt)
+                part=p
+            end
+        end
+        if screen and v(screen.mesh)and v(part.item)then station(screen,part.item)end
+    end
+end
 function M.attach(root,r)
     local make=load(root)
     local active

@@ -6,6 +6,7 @@ local points={
     Matiz_game={{-48,0,135.23},{42,-32.43,85}},
     Priora_game={{-40,0,129.81},{37.9,-37.27,72.25}}
 }
+function M.hub(model)return table.unpack(points[model][2])end
 local function v(o)return (type(o)=="userdata"or type(o)=="table")and o:IsValid()end
 local function same(a,b)return v(a)and v(b)and a:GetAddress()==b:GetAddress()end
 local function close(p,q)

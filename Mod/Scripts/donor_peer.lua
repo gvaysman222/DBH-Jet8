@@ -5,6 +5,9 @@ local Layout=require("standalone_layout")
 local Visual=require("standalone_visual")
 local Network=require("network_ue")
 local M={}
+local Classes=require("vehicle_classes")
+local W=require("coop_wire")
+local I=require("coop_id")
 local donors={Matiz_game="LadaCarNew_C",Priora_game="LadaCarNew_C",LC200_game="Roader_C"}
 local function valid(o)return (type(o)=="userdata" or type(o)=="table") and o:IsValid()end
 local function same(a,b)return valid(a) and valid(b) and a:GetAddress()==b:GetAddress()end
@@ -14,11 +17,21 @@ local function eligible(pc,a)
     if not valid(pc) or pc:HasAuthority() or not valid(a) or a:HasAuthority()
         or not same(pc:GetWorld(),a:GetWorld()) or not valid(a.VehicleMesh) then return end
     local class=a:GetClass():GetFName():ToString()
+    if Classes.vehicle(a)then return class end
     if class=="LadaCarNew_C" or class=="Roader_C" then return class end
 end
-function M.identify(pc,a)
+function M.identify(pc,a,net)
     local class=eligible(pc,a)
     if not class then return end
+    local native=Classes.vehicle(a)
+    if native then return native,"class-"..tostring(a:GetAddress()),"class"end
+    local num=net and net:id(a)
+    local remote=num and net.state.C[num]
+    if remote then
+        local model=W.models[remote[1]]
+        if donors[model]~=class then return nil,nil,"network class conflict" end
+        return model,"net-"..num,"network"
+    end
     local id=Store.guid(a.GuidGarage)
     if id then
         for model,tag in pairs(Store.tags)do
@@ -61,6 +74,15 @@ local function collect(r)
         if spec.parent then holder=r.sockets[spec.parent].AttachedCarEquipableActor end
         local slot=valid(holder) and holder[spec.child or key]
         local actor=item(holder,slot,spec.part)
+        if actor and r.net then
+            local num=r.net:id(actor)
+            local record=r.net.state.P[num]
+            -- An explicit detach may arrive before DBH clears the old socket.
+            -- Never put an actor in a new socket until DBH links it there.
+            if record and r.number and (record[3]~=r.number or W.slots[record[4]]~=key)then
+                actor=nil
+            elseif num then r.net:claim(actor) end
+        end
         local prev=r.sockets[key]
         if not prev or (actor and not same(prev.AttachedCarEquipableActor,actor))
             or (not actor and prev.AttachedCarEquipableActor) then
@@ -90,6 +112,15 @@ local function shell(r)
 end
 function M.unbind(r)
     if not r or not r.donorPeer then return end
+    if r.pool then
+        for name,p in pairs(r.parts)do
+            if p.slot and valid(p.item) and not valid(p.item.ParentCarEquipableV2)then
+                local ok,kept=pcall(r.pool.keep,p,name)
+                if ok and kept then r.parts[name]=nil end
+            end
+        end
+    end
+    if r.cabin then pcall(r.cabin.close);r.cabin=nil end
     r.donorPeer=false
     pcall(Visual.release,r)
     for _,record in pairs(r.concealed)do
@@ -100,10 +131,10 @@ function M.unbind(r)
     end
     r.concealed={};r.refresh=nil
 end
-function M.bind(root,pc,actor)
-    local model,id=M.identify(pc,actor)
+function M.bind(root,pc,actor,pool,net)
+    local model,id=M.identify(pc,actor,net)
     if not model then return nil,"untagged or incompatible donor" end
-    local r={base=actor,car=actor,id=id,model=model,client=true,donorPeer=true,concealed={},parts={},sockets={}}
+    local r={net=net,number=net and net:id(actor),pool=pool,base=actor,car=actor,id=id,model=model,client=true,donorPeer=true,concealed={},parts={},sockets={}}
     local ok,err=pcall(function()
         local def=assert(loadfile(root.."Platforms/"..model..".lua","t",{}))()
         local layout=Layout.prepare(root,def)
@@ -123,6 +154,7 @@ function M.bind(root,pc,actor)
         collect(r)
         Visual.start(root,r)
         shell(r)
+        r.cabin=require("peer_cabin").open(root,r)
     end)
     if not ok then M.unbind(r);return nil,tostring(err) end
     return r
@@ -130,14 +162,57 @@ end
 local function refresh(pc,r)
     -- Full identity checks are performed on each scan. Never walk the
     -- component array for every individual part or every update tick.
-    if not r.donorPeer or eligible(pc,r.base)~=donors[r.model] then return false end
-    if collect(r) then r.refresh() end
-    shell(r)
+    local class=eligible(pc,r.base)
+    if not r.donorPeer or not class or (class~=donors[r.model] and Classes.vehicle(r.base)~=r.model)then return false end
+    if r.net then
+        r.number=r.net:id(r.car)
+        local roof=r.car.FlightReactor
+        if valid(roof) and valid(roof.AttachedCarEquipableActor) then r.net:id(roof.AttachedCarEquipableActor)end
+    end
+    if collect(r)then
+        if r.withdraw then r.withdraw()end
+        r.dirty=true
+    end
+    r.audit=(r.audit or 0)+1
+    if r.audit%4==1 then r.dirty=true end
     return true
 end
-function M.open(root,ue)
+function M.open(root,ue,vehicles,jet)
     ue=ue or Network
     local peer={cars={},jets={},tick=0}
+    local pool=require("peer_parts").new()
+    local net,jetfx
+    local function style(r)
+        if not net or not net.ready then return end
+        for name,p in pairs(r.parts)do
+            if p.node and valid(p.mesh)and valid(p.item) then
+                local id=net:id(p.item)
+                local row=net.state.F[id]
+                if row then
+                    local source=net.state.P[id]
+                    local model=source and W.models[source[1]] or r.model
+                    require("finish").peer(p,model,name,row)
+                end
+            end
+        end
+    end
+    function peer:fast()
+        if net and valid(net.pc) and not net.pc:HasAuthority() and same(net.world,net.pc:GetWorld())then
+            local now=I.clock(net.pc)
+            if net:drain(now)then self.due=true end
+            if self.due and now>=(self.nextChange or 0)then
+                self.due=false;self.nextChange=now+100
+                self:update(net.pc,true)
+            end
+            if jetfx then jetfx:step(now)end
+        end
+        for _,record in pairs(self.cars)do
+            local r=record.rig
+            if net then r.telemetry=net.state.D[r.number]end
+            local s=record.rig.cabin
+            if s then pcall(s.step)end
+        end
+    end
     local actors={}
     local lastScan
     local function hide(id)
@@ -151,6 +226,10 @@ function M.open(root,ue)
     function peer:close()
         for id in pairs(self.jets)do hide(id) end
         for k in pairs(self.cars)do remove(k) end
+        if jetfx then jetfx:close();jetfx=nil end
+        if net then net:close();net=nil end
+        self.due=nil;self.nextChange=nil
+        pool.close()
         self.tick=0;actors={};self.world=nil;lastScan=nil
     end
     local function scan(pc)
@@ -161,8 +240,8 @@ function M.open(root,ue)
             if scanned[key]then return end
             scanned[key]=true
             local class=a:GetClass():GetFName():ToString()
-            if class~="LadaCarNew_C" and class~="Roader_C"then return end
-            local model,id,why=M.identify(pc,a)
+            if class~="LadaCarNew_C" and class~="Roader_C" and not Classes.vehicle(a)then return end
+            local model,id,why=M.identify(pc,a,net)
             local reason=class.." "..(why or "unready")
             stats[reason]=(stats[reason]or 0)+1
             if model then
@@ -173,7 +252,9 @@ function M.open(root,ue)
                 end
             end
         end
-        for _,family in ipairs({"Roader_C","LadaCarNew_C","VehicleSystemBase"})do
+        local search={"VehicleSystemBase"}
+        for _,name in ipairs(Classes.families)do search[#search+1]=name end
+        for _,family in ipairs(search)do
             for _,a in ipairs(FindAllOf(family)or{})do
                 local ok,err=pcall(consider,a)
                 if not ok then stats["read failed "..tostring(err)]=1 end
@@ -186,11 +267,12 @@ function M.open(root,ue)
         if line~=lastScan then lastScan=line;log("scan "..line)end
         for key,old in pairs(peer.cars)do
             local match=seen[key]
-            if not match or match.id~=old.id or not same(old.base,match.base)then remove(key) end
+            if not match or match.model~=old.model or not same(old.base,match.base)then remove(key)
+            else old.id=match.id;old.rig.id=match.id end
         end
         for key,m in pairs(seen) do
             if not peer.cars[key] then
-                local r,err=M.bind(root,pc,m.base)
+                local r,err=M.bind(root,pc,m.base,pool,net)
                 if r then
                     m.rig=r;peer.cars[key]=m
                     local n=0
@@ -201,7 +283,6 @@ function M.open(root,ue)
             end
         end
         actors=ue.jets(pc)
-        for id in pairs(peer.jets)do if not actors[id]then hide(id)end end
     end
     local function show(id,a)
         if ue.jet(a,false)~=id or not same(peer.world,a:GetWorld()) then hide(id);actors[id]=nil;return end
@@ -220,12 +301,22 @@ function M.open(root,ue)
             if release then peer.jets[id]={actor=a,car=car,model=rig and rig.model,release=release} end
         end
     end
-    function peer:update(pc)
+    function peer:update(pc,urgent)
         if not valid(pc) or pc:HasAuthority() or not valid(pc:GetWorld()) then self:close();return end
         if self.world and not same(self.world,pc:GetWorld())then self:close()end
         self.world=pc:GetWorld()
-        if self.tick<5 or self.tick%3==0 then scan(pc) end
-        self.tick=self.tick+1
+        if not net and jet then
+            net=require("coop_client").new(root,pc,pool)
+            jetfx=require("coop_jet").new(root,net,jet)
+        end
+        if net then
+            local ok,e=pcall(net.discover,net,I.clock(pc))
+            if not ok and self.discoveryError~=e then log(tostring(e));self.discoveryError=e end
+        end
+        if not urgent then
+            if self.tick<5 or self.tick%3==0 then scan(pc) end
+            self.tick=self.tick+1
+        end
         for key,m in pairs(self.cars)do
             local ok,bound=pcall(refresh,pc,m.rig)
             if not ok or not bound then
@@ -233,9 +324,40 @@ function M.open(root,ue)
                 remove(key)
             end
         end
+        for _,m in pairs(self.cars)do
+            local r=m.rig
+            if r.dirty then
+                local ok,e=pcall(r.refresh)
+                if ok then r.dirty=nil elseif r.issue~=e then log(tostring(e));r.issue=e end
+            end
+            local healthy,err=pcall(shell,r)
+            if not healthy then
+                if r.issue~=err then log(tostring(err));r.issue=err end
+                remove(m.base:GetAddress())
+            else
+                if net then r.telemetry=net.state.D[r.number]end
+                local painted,why=pcall(style,r)
+                if not painted and r.paintError~=why then log(tostring(why));r.paintError=why end
+                if r.cabin then
+                    local ok,e=pcall(r.cabin.refresh,pc)
+                    if not ok and r.issue~=e then log(tostring(e));r.issue=e end
+                end
+            end
+        end
+        pool.sweep(self.world)
+        local modded={}
+        if jetfx then
+            local ok,result=pcall(jetfx.refresh,jetfx,self.cars)
+            if ok then modded=result elseif self.jetError~=result then log(tostring(result));self.jetError=result end
+        end
+        for id,prev in pairs(self.jets)do
+            if not actors[id] or not valid(prev.actor)or modded[prev.actor:GetAddress()] then hide(id)end
+        end
         for id,a in pairs(actors)do
-            local ok,err=pcall(show,id,a)
-            if not ok then hide(id);actors[id]=nil;self.error=tostring(err);log(self.error) end
+            if valid(a)and not modded[a:GetAddress()]then
+                local ok,err=pcall(show,id,a)
+                if not ok then hide(id);actors[id]=nil;self.error=tostring(err);log(self.error) end
+            end
         end
     end
     return peer

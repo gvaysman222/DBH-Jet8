@@ -9,6 +9,7 @@ local function loot(event)
 end
 local runtime=require("mod_runtime").open(root,{vehicles=require("donor_session"),peer=require("donor_peer"),onReady=loot("onReady"),onTick=loot("onTick")})
 jet=require("dbh").start(root,{up=24000,forward=36000},runtime)
+runtime.jet=jet
 require("donor_session").start(root,jet,runtime)
 local function request(model)
     ExecuteInGameThread(function()

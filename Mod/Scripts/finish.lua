@@ -133,6 +133,27 @@ local function paint(m,c,rust,polish,s)
     m:SetScalarParameterValue(FName("Roughness"),clamp(s[6]+(s==profiles.LC200_game and (.19*rust-.035*polish) or (.46*rust-.12*polish))))
     m:SetScalarParameterValue(FName("Metallic"),s[5]*(1-rust*.78))
 end
+local function paintable(name)
+    return (name=="Body" or name=="Roof" or name=="Chassis" or name=="Hood"
+            or name=="Trunk" or name=="Hatch" or name=="FuelDoor" or name=="EngineBay" or name:match("^Door_")
+            or name:match("^Bumper_") or name:match("^Mirror_[LR]$"))
+end
+-- Apply server paint only to the replacement material on the local mesh.
+function M.peer(p,model,name,row)
+    if not paintable(name)or not p or not p.node or not v(p.mesh) or not row or p.finishSeq==row.seq then return end
+    local s=profiles[model]
+    local expected=model=="Matiz_game" and name=="Body" and 1 or s[1]
+    local c=col(row[1]/1024,row[2]/1024,row[3]/1024)
+    for i,k in ipairs(p.geometry and p.geometry.n.slots or p.node.slots)do
+        if k==expected then
+            local m=p.mesh:GetMaterial(i-1)
+            if v(m)and m:GetClass():GetFName():ToString()=="MaterialInstanceDynamic"then
+                paint(m,c,row[4]/255,row[5]/255,s)
+            end
+        end
+    end
+    p.finishSeq=row.seq
+end
 function M.attach(root,rig)
     local s=assert(profiles[rig.model])
     local original=col(s[2],s[3],s[4])
@@ -184,9 +205,7 @@ function M.attach(root,rig)
     local door=rig.parts.Door_FL or rig.parts.Door_Front_L
     local template=door and find(door.item.RootMeshComponent,door.item)
     for name,p in pairs(rig.parts) do
-        if p.node and v(p.mesh) and v(p.item) and (name=="Body" or name=="Roof" or name=="Chassis" or name=="Hood"
-            or name=="Trunk" or name=="Hatch" or name=="FuelDoor" or name=="EngineBay" or name:match("^Door_")
-            or name:match("^Bumper_") or name:match("^Mirror_[LR]$")) then
+        if p.node and v(p.mesh) and v(p.item) and paintable(name) then
             local expected=rig.model=="Matiz_game" and name=="Body" and 1 or s[1]
             for i,k in ipairs(p.node.slots) do
                 if k==expected then
@@ -223,6 +242,7 @@ function M.attach(root,rig)
             end
         end
     end
+    rig.finishGroups=groups
     log(("%s native wear=%d/%d"):format(rig.model,count,eligible))
     if rig.model=="LC200_game" then
         local ok,err=pcall(texture,root,rig)
@@ -287,7 +307,8 @@ function M.attach(root,rig)
                     end
                     if a.key~=key or a.r~=r or a.p~=p then
                         if a.key and key~=a.key then log(rig.model.." "..a.name.." paint "..tostring(key)) end
-                        for _,m in ipairs(a) do paint(m,a.painted and c or original,r or 0,p or 0,s) end
+                        a.tint=a.painted and c or original
+                        for _,m in ipairs(a) do paint(m,a.tint,r or 0,p or 0,s) end
                         a.key,a.r,a.p=key,r,p
                     end
                 end

@@ -7,7 +7,9 @@ function N.id(k)
 end
 function N.guid(g)
     if type(g)=="string" then return N.id(g)end
-    if not g then return end
+    if not g or (type(g)~="table"and type(g)~="userdata")then return end
+    -- UE4SS returns a TrivialObject for some unavailable properties.
+    if type(g.A)~="number" or type(g.B)~="number" or type(g.C)~="number" or type(g.D)~="number"then return end
     return N.id(("%08x%08x%08x%08x"):format(g.A&0xffffffff,g.B&0xffffffff,g.C&0xffffffff,g.D&0xffffffff))
 end
 function N.admit(s)

@@ -103,11 +103,16 @@ function M.start(root,limits,runtime)
         end
         function fx.ignite(e)
             local pc,_,part=resolve();assert(pc)
+            part.ignition=e.start
             a.roof.prime(part)
             a.start=e.start
             local sound=stat():SpawnSound2D(pc,a.wave,1,1,0,nil,false,true)
             if not valid(sound) then a.roof.cancel(e.part); return log("audio failed, burn cancelled") end
-            if runtime then pcall(runtime.jetEvent,runtime,e) end
+            if runtime then
+                pcall(runtime.jetEvent,runtime,e)
+                local s=runtime:host()
+                if s then s.syncDirty=true end
+            end
             log("play "..e.part.." at "..e.start)
             local function tick()
                 if a~=active or a.host.get(e.part)~="warming" then return end
@@ -191,6 +196,12 @@ function M.start(root,limits,runtime)
             if not installed[n] and valid(StaticFindObject(path)) then
                 RegisterHook(path,function(ctx)
                     local a=ctx:get()
+                    if valid(a) and runtime.role=="host" and n:find("ParentCarEquipableV2",1,true) then
+                        local session=runtime:host()
+                        if session and session.sync and session.sync.records[a:GetAddress()]then
+                            session.sync.scan=0;session.syncDirty=true
+                        end
+                    end
                     if not active or not valid(a) or a:GetClass():GetFName():ToString()~="CarItemEquipableActor_C" then return end
                     guard(function() active.roof.align(a) end)
                     later(1,function() if active and valid(a) then active.roof.align(a) end end)
@@ -201,9 +212,15 @@ function M.start(root,limits,runtime)
     end
     local function refresh()
         local w=context(runtime)
-        if w then bind();mountHooks();open(w).roof.refresh() else active=nil end
+        if w then
+            bind();mountHooks()
+            open(w).roof.refresh(Helpers.GetPlayerController(),runtime.role=="host")
+        else active=nil end
     end
     -- Fleet scheduler owns the single update timer.
-    return {boost=boost,create=create,createAt=createAt,bind=bind,refresh=refresh,adopt=adopt}
+    local function each(fn)
+        if active then active.roof.each(fn) end
+    end
+    return {each=each,loadSound=loadSound,boost=boost,create=create,createAt=createAt,bind=bind,refresh=refresh,adopt=adopt}
 end
 return M

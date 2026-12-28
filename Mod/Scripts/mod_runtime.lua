@@ -15,6 +15,9 @@ function M.open(root,opts)
             print("[Jet8-mode] "..api.role.." "..s.."\n")
         end
     end
+    function api:clientFast()
+        if self.role=="client" and peer and peer.fast then peer:fast()end
+    end
     function api:host()
         if allowed and session and ue.valid(controller) and controller:HasAuthority()
             and not session.closed and not session.failed then return session end
@@ -75,7 +78,7 @@ function M.open(root,opts)
         token=state.token;controller=pc;api.role=state.role;api.world=state.world
         vehicles=vehicles or opts.vehicles or require("standalone")
         if state.role=="client" then
-            if not peer then peer=(opts.peer or require("network_peer")).open(root,ue,vehicles) end
+            if not peer then peer=(opts.peer or require("network_peer")).open(root,ue,vehicles,api.jet) end
             peer:update(pc)
             status(peer.error or (next(peer.cars) and "observer" or "waiting for replicated vehicles"))
             return true
