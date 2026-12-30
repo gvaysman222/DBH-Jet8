@@ -1,5 +1,5 @@
--- Guest-only visuals. Never move a replicated socket, change a collision
--- response or write to the vehicle's steering or inventory state.
+-- Guest-only presentation, camera and local query targets. DBH owns
+-- steering, inventory and all physics bodies.
 local M={}
 local tilt={LC200_game=25.496,Priora_game=10.74,Matiz_game=9.826}
 local function v(x)return x and x:IsValid()end
@@ -63,6 +63,25 @@ function M.open(root,r)
         if errors[k]~=x then log(r,k.." "..tostring(x));errors[k]=x end
     end
     local dials,fast,dispose,radio,lcd,views,left,right,active
+    local windows,driver,releaseDriver,localPC,picker,releasePicker
+    local alignRoof,releaseRoof
+    local function roof()
+        if not v(r.car.FlightReactor)then return end
+        if not alignRoof then alignRoof,releaseRoof=require("roofguard").peer(root,r)end
+        alignRoof()
+    end
+    local function paintTargets(pc)
+        if not picker then picker,releasePicker=require("priora_body").peer(root,r)end
+        picker(pc)
+    end
+    local function glass()
+        windows=windows or require("priora_glass").peer(root,r)
+        windows()
+    end
+    local function drive()
+        if not driver then driver,releaseDriver=require("priora_driver").peer(root,r)end
+        if driver then driver(localPC)end
+    end
     local function instruments()
         if not dials then
             if not r.sockets.CarDashboardV2 or not r.sockets.CarDashboardV2.AttachedCarEquipableActor then return end
@@ -95,10 +114,17 @@ function M.open(root,r)
         if views then views()end
     end
     function state.refresh(pc)
+        localPC=pc
         state.near=true
         if v(pc.PlayerCameraManager) then
             local p,q=pc.PlayerCameraManager:GetCameraLocation(),r.car:K2_GetActorLocation()
             state.near=(p.X-q.X)^2+(p.Y-q.Y)^2+(p.Z-q.Z)^2<1800^2
+        end
+        if r.model=="Priora_game"then
+            run("glass",glass)
+            run("panel queries",paintTargets,pc)
+            run("roof",roof)
+            run("driver",drive)
         end
         run("wheel",wheel,r)
         run("instruments",instruments)
@@ -108,6 +134,7 @@ function M.open(root,r)
     local frame=0
     function state.step()
         if not state.near or not r.donorPeer or not v(r.car)then return end
+        if driver then run("driver",driver,localPC)end
         frame=frame+1
         run("wheel",wheel,r)
         run("needles",fast)
@@ -117,6 +144,9 @@ function M.open(root,r)
         end
     end
     function state.close()
+        run("driver",releaseDriver)
+        run("panel queries",releasePicker)
+        run("roof",releaseRoof)
         stopViews(r)
         run("radio",radio,nil)
         run("release",dispose)

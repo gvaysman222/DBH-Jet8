@@ -26,7 +26,24 @@ end
 local function component()
  local c=obj{mats={}}
  function c:K2_GetComponentLocation()return self.p end
- function c:K2_AttachToComponent(p)self.parent=p;return true end
+ c.scale={X=1,Y=1,Z=1}
+ function c:K2_GetComponentScale()
+  local s=self.scale
+  if self.absolute or not self.parent then return s end
+  local t=self.parent:K2_GetComponentScale()
+  return {X=s.X*t.X,Y=s.Y*t.Y,Z=s.Z*t.Z}
+ end
+ function c:SetRelativeScale3D(s)self.scale=s end
+ function c:SetAbsolute(pos,rot,scale)assert(not pos and not rot);self.absolute=scale end
+ function c:K2_AttachToComponent(p,_,_,_,rule)
+  local s=self:K2_GetComponentScale()
+  self.parent=p
+  if rule==1 and not self.absolute then
+   local t=p:K2_GetComponentScale()
+   self.scale={X=s.X/t.X,Y=s.Y/t.Y,Z=s.Z/t.Z}
+  end
+  return true
+ end
  function c:GetAttachParent()return self.parent end
  function c:K2_SetRelativeLocationAndRotation(p,r)self.p=p;self.r=r end
  function c:K2_DestroyComponent()self.dead=true end
@@ -45,7 +62,7 @@ local function component()
   self.mats[i]=m
   return m
  end
- c.SetRelativeScale3D=no;c.SetMobility=no;c.SetGenerateOverlapEvents=no
+ c.SetMobility=no;c.SetGenerateOverlapEvents=no
  return c
 end
 local function actor()
@@ -104,6 +121,55 @@ for _,model in ipairs(W.models) do
  assert(r.parts.Steering.mesh:IsValid()and count==before+1 and body.mesh==saved)
  rigs[model]=r
 end
+local cycles=0
+local function checkSize(m,q,name,step)
+ local t=m:K2_GetComponentScale()
+ for _,k in ipairs({"X","Y","Z"})do
+  assert(math.abs(t[k]-q)<1e-6,("%s cycle %d %s expected %.4f, got %.4f"):format(name,step,k,q,t[k]))
+ end
+end
+for _,model in ipairs({"Priora_game","Matiz_game","LC200_game"})do
+ local r=rigs[model]
+ local function cycle(key)
+  local slot=r.sockets[key]
+  local item=slot.AttachedCarEquipableActor
+  local rootMesh=item.RootMeshComponent
+  local tracked={}
+  for name,p in pairs(r.parts)do
+   if p.item==item then tracked[name]=p.mesh end
+  end
+  if not next(tracked)then return end
+  for i=1,20 do
+   local scale={X=.62,Y=.79,Z=.83}
+   rootMesh:SetRelativeScale3D(scale)
+   local function verify()
+    for name,m in pairs(tracked)do
+     local wheel=model=="LC200_game" and (name:match("^Tire_") or name:match("^Rim_"))
+     checkSize(m,wheel and 35.8/40.0641 or 1,model.."/"..name,i)
+    end
+   end
+   r.sockets[key]={};r.withdraw();r.refresh()
+   assert(rootMesh.scale==scale)
+   rootMesh:SetRelativeScale3D({X=1,Y=1,Z=1})
+   verify()
+   rootMesh:SetRelativeScale3D(scale)
+   r.sockets[key]=slot;r.refresh();verify()
+   for name,m in pairs(tracked)do
+    assert(r.parts[name].mesh==m)
+    if model=="LC200_game" and (name:match("^Tire_")or name:match("^Rim_"))then assert(math.abs(m.p.Y)==81)end
+   end
+   assert(rootMesh.scale==scale)
+   cycles=cycles+1
+  end
+ end
+ cycle("CarMotorV2")
+ for key in pairs(r.sockets)do if key~="CarMotorV2"then cycle(key)end end
+ if model=="Matiz_game"then assert(r.parts.Engine.mesh.asset.path:find("MatizMotor.glb",1,true))
+ else
+  assert(not r.parts.Engine and r.sockets.CarMotorV2.AttachedCarEquipableActor.RootMeshComponent:IsVisible())
+ end
+end
+print("PASS "..cycles.." removal/refit cycles, nonuniform parents, original scales and LC wheel track")
 local lc,p=rigs.LC200_game,rigs.Priora_game
 local a=lc.sockets.CarSeatDriver.AttachedCarEquipableActor
 local m=lc.parts.Seat_L.mesh

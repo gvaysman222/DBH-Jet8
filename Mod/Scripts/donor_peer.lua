@@ -87,6 +87,9 @@ local function collect(r)
         if not prev or (actor and not same(prev.AttachedCarEquipableActor,actor))
             or (not actor and prev.AttachedCarEquipableActor) then
             r.sockets[key]={AttachedCarEquipableActor=actor}
+            if key=="CarMotorV2" and prev then
+                log(r.model.." engine "..(actor and "attached" or "removed"))
+            end
             changed=true
         end
     end
@@ -347,6 +350,10 @@ function M.open(root,ue,vehicles,jet)
         pool.sweep(self.world)
         local modded={}
         if jetfx then
+            -- Release any GUID-only proxy before binding its marked successor.
+            for id,prev in pairs(self.jets)do
+                if valid(prev.actor)and net.state.J[net:id(prev.actor)]then hide(id)end
+            end
             local ok,result=pcall(jetfx.refresh,jetfx,self.cars)
             if ok then modded=result elseif self.jetError~=result then log(tostring(result));self.jetError=result end
         end

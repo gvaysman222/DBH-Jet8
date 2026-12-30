@@ -142,6 +142,38 @@ local function headGuard(r,state)
     end
     return update,release
 end
+-- Guests use the driver's local camera and head visibility logic only.
+function M.peer(root,r)
+    local seat=r.car.CarSeatDriver
+    if not v(seat) then return end
+    local state={camera=vec(11.5,6.5,72.8)}
+    local view=require("priora_view").attach(root,{model=r.model,car=r.car,prioraState=state})
+    local head,release=headGuard(r,state)
+    local original
+    local function restore()
+        if original then
+            if v(seat)then
+                local a,b=seat.VehicleCameraOffset,state.camera
+                if dist(a,b)<.06 then seat.VehicleCameraOffset=original end
+            end
+            original=nil
+        end
+        release()
+    end
+    local function update(pc)
+        if not v(pc)or not v(seat) or not v(r.car) or not same(pc.Pawn,r.car)then
+            if original then restore()end
+            return
+        end
+        if not original then
+            local p=seat.VehicleCameraOffset
+            original=vec(p.X,p.Y,p.Z)
+        end
+        view()
+        head(pc)
+    end
+    return update,restore
+end
 local function targetBoxes(r)
     local cls=StaticFindObject("/Script/Engine.BoxComponent")
     local tm={Translation=vec(0,0,0),Rotation={X=0,Y=0,Z=0,W=1},Scale3D=vec(1,1,1)}

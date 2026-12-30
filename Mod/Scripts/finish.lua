@@ -152,6 +152,11 @@ function M.peer(p,model,name,row)
             end
         end
     end
+    if model=="Priora_game"then
+        local tint=("%d,%d,%d"):format(row[1],row[2],row[3])
+        if p.netTint and p.netTint~=tint then log("guest paint "..name.." "..tint)end
+        p.netTint=tint
+    end
     p.finishSeq=row.seq
 end
 function M.attach(root,rig)

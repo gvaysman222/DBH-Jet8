@@ -37,8 +37,7 @@ local function shade(m,src,opacity)
     m:SetCastShadow(false)
     return mid
 end
-function M.attach(root,r)
-    if r.prioraGlass then return r.prioraGlass.update end
+local function surfaces(root)
     local lib=StaticFindObject("/Script/glTFRuntime.Default__glTFRuntimeFunctionLibrary")
     local src=StaticFindObject("/Game/DesertGasStation/Materials/Instances/Unique/M_Car_01_InteriorGlass_OneSided.M_Car_01_InteriorGlass_OneSided")
     assert(v(src),"one-sided glass unavailable")
@@ -53,6 +52,34 @@ function M.attach(root,r)
         end
         return cache[i]
     end
+    return mesh,src
+end
+-- Fixed panes use the same cut geometry and one-sided shader as the host.
+-- Refit only when a pane or its attachment changes. Never touch stock glass.
+function M.peer(root,r)
+    local mesh,src=surfaces(root)
+    return function()
+        for i,key in ipairs({"Windshield","Rear_glass","QuarterGlass_L","QuarterGlass_R"})do
+            local p=r.parts[key]
+            if p and v(p.mesh) then
+                local m=p.mesh
+                if not p.fixedPane or not same(m:GetAttachParent(),r.car.VehicleMesh)then
+                    if not p.fixedPane then
+                        assert(m:SetStaticMesh(mesh(191+i)),key)
+                        p.fixedPane=shade(m,src,i==1 and .063 or .12)
+                    end
+                    local n=p.node
+                    assert(m:K2_AttachToComponent(r.car.VehicleMesh,FName("None"),0,0,0,false))
+                    m:K2_SetRelativeLocationAndRotation(vec(n.x,n.y,n.z),{Pitch=0,Yaw=-90,Roll=0},false,{},true)
+                    m:SetRelativeScale3D(vec(1,1,1))
+                end
+            end
+        end
+    end
+end
+function M.attach(root,r)
+    if r.prioraGlass then return r.prioraGlass.update end
+    local mesh,src=surfaces(root)
     local state={tracks={},weather={},travel=34.55,verified=0,boxes=0}
     local function install(key,idx,tint)
         local w=r.parts[key]

@@ -24,6 +24,90 @@ local function ceiling(car,boxes,layers)
         m:SetCollisionEnabled(1)
     end
 end
+-- Project the stock reactor's lowest corner on the vehicle up-axis.
+-- Measure relative to the slot so the correction never accumulates.
+local function stockRise(car,mount,up)
+    local actor=mount.AttachedCarEquipableActor
+    if not v(actor) or actor:GetClass():GetFName():ToString()~="BP_FlightReactor_C"then return 0 end
+    local parent=actor:GetAttachParentActor()
+    if not v(parent) or parent:GetAddress()~=car:GetAddress()then return 0 end
+    local m=actor.RootMeshComponent
+    if not v(m)or not v(m.StaticMesh)then return 0 end
+    local function dot(a)return a.X*up.X+a.Y*up.Y+a.Z*up.Z end
+    local b=m.StaticMesh:GetBoundingBox()
+    local q=m:K2_GetComponentScale()
+    local function edge(axis,k)
+        local t=dot(axis)*q[k]
+        return math.min(t*b.Min[k],t*b.Max[k])
+    end
+    local bottom=dot(m:K2_GetComponentLocation())-dot(mount:K2_GetComponentLocation())
+        +edge(m:GetForwardVector(),"X")+edge(m:GetRightVector(),"Y")+edge(m:GetUpVector(),"Z")
+    -- The crown between the two Jet8 rails is about 1 cm higher.
+    return math.min(35,math.max(0,1-bottom))
+end
+function R.mount(car,model,surface,peer)
+    local saved={}
+    local function remember(m)
+        if not peer or saved[m:GetAddress()]then return end
+        local p,a=m.RelativeLocation,m.RelativeRotation
+        saved[m:GetAddress()]={m,vec(p.X,p.Y,p.Z),{Pitch=a.Pitch,Yaw=a.Yaw,Roll=a.Roll}}
+    end
+    local function restore()
+        for _,e in pairs(saved)do
+            if v(e[1])then e[1]:K2_SetRelativeLocationAndRotation(e[2],e[3],false,{},true)end
+        end
+        saved={}
+    end
+    local mount=car.FlightReactor
+    local ready=false
+    local function alignRoof()
+        if not v(car)or not v(mount)then return end
+        local p,f,u=car:K2_GetActorLocation(),car:GetActorForwardVector(),car:GetActorUpVector()
+        local x,z=surface.jet[1],surface.jet[2]
+        local function at(h)
+            return vec(p.X+x*f.X+h*u.X,p.Y+x*f.Y+h*u.Y,p.Z+x*f.Z+h*u.Z)
+        end
+        local function align(m,h)
+            local target=at(h)
+            local w=m:K2_GetComponentLocation()
+            local a=m:GetUpVector()
+            if not ready or (w.X-target.X)^2+(w.Y-target.Y)^2+(w.Z-target.Z)^2>.04 or
+                a.X*u.X+a.Y*u.Y+a.Z*u.Z<.99999 then
+                remember(m)
+                m:K2_SetWorldLocationAndRotation(target,car:K2_GetActorRotation(),false,{},true)
+                return true
+            end
+        end
+        local rise=model=="Priora_game" and stockRise(car,mount,u)or 0
+        if align(mount,z+rise) and not peer then
+            local q=mount.RelativeLocation
+            mount.BaseRelativeTransform.Translation=vec(q.X,q.Y,q.Z)
+        end
+        local touched={}
+        local function marker(m)
+            if not v(m) or touched[m:GetAddress()] or m:GetAddress()==mount:GetAddress() then return end
+            touched[m:GetAddress()]=true
+            if m:IsA(StaticFindObject("/Script/Engine.BoxComponent")) then
+                if align(m,z+15) and not peer then
+                    local t=m:K2_GetComponentScale()
+                    local function h(d,s)return d/math.max(.01,math.abs(s))end
+                    m:SetBoxExtent(vec(h(76,t.X),h(42,t.Y),h(13,t.Z)),true)
+                    if not ready then
+                        local w=m:K2_GetComponentLocation()
+                        print(("[DBH-roof] marker %s %s local Z=%.2f base=%.2f\n"):format(model,m:GetFName():ToString(),(w.X-p.X)*u.X+(w.Y-p.Y)*u.Y+(w.Z-p.Z)*u.Z,z))
+                    end
+                end
+            end
+        end
+        marker(mount.ShapeComponent);marker(mount.Shape);if type(car)~="table" then marker(car.FlightReactorShape) end
+        ready=true
+    end
+    return alignRoof,restore
+end
+function R.peer(root,rig)
+    local surface=assert(loadfile(root.."Cars/roof_surface.lua","t",{}))()[rig.model]
+    return R.mount(rig.car,rig.model,surface,true)
+end
 function R.attach(root,rig)
     if rig.roofData then return rig.roofData.update end
     local car=rig.car
@@ -83,48 +167,7 @@ function R.attach(root,rig)
         end
         return false
     end
-    local mount=car.FlightReactor
-    local ready=false
-    local function alignRoof()
-        if not v(mount) then return end
-        local p,f,u=car:K2_GetActorLocation(),car:GetActorForwardVector(),car:GetActorUpVector()
-        local x,z=surface.jet[1],surface.jet[2]
-        local function at(h)
-            return vec(p.X+x*f.X+h*u.X,p.Y+x*f.Y+h*u.Y,p.Z+x*f.Z+h*u.Z)
-        end
-        local function align(m,h)
-            local target=at(h)
-            local w=m:K2_GetComponentLocation()
-            local a=m:GetUpVector()
-            if not ready or (w.X-target.X)^2+(w.Y-target.Y)^2+(w.Z-target.Z)^2>.04 or
-                a.X*u.X+a.Y*u.Y+a.Z*u.Z<.99999 then
-                m:K2_SetWorldLocationAndRotation(target,car:K2_GetActorRotation(),false,{},true)
-                return true
-            end
-        end
-        if align(mount,z) then
-            local q=mount.RelativeLocation
-            mount.BaseRelativeTransform.Translation=vec(q.X,q.Y,q.Z)
-        end
-        local touched={}
-        local function marker(m)
-            if not v(m) or touched[m:GetAddress()] or m:GetAddress()==mount:GetAddress() then return end
-            touched[m:GetAddress()]=true
-            if m:IsA(StaticFindObject("/Script/Engine.BoxComponent")) then
-                if align(m,z+15) then
-                    local t=m:K2_GetComponentScale()
-                    local function h(d,s)return d/math.max(.01,math.abs(s))end
-                    m:SetBoxExtent(vec(h(76,t.X),h(42,t.Y),h(13,t.Z)),true)
-                    if not ready then
-                        local w=m:K2_GetComponentLocation()
-                        print(("[DBH-roof] marker %s %s local Z=%.2f base=%.2f\n"):format(rig.model,m:GetFName():ToString(),(w.X-p.X)*u.X+(w.Y-p.Y)*u.Y+(w.Z-p.Z)*u.Z,z))
-                    end
-                end
-            end
-        end
-        marker(mount.ShapeComponent);marker(mount.Shape);if type(car)~="table" then marker(car.FlightReactorShape) end
-        ready=true
-    end
+    local alignRoof=R.mount(car,rig.model,surface,false)
     local lastErr
     local function logError(e)if e~=lastErr then print("[DBH-roof] "..tostring(e).."\n");lastErr=e end end
     local steps=0

@@ -20,7 +20,7 @@ local function nodes(root,model)
     return t
 end
 function M.source(root,r,actor,name,key)
-    if not r.net or not key then return end
+    if not r.net or not key or key=="CarMotorV2" then return end
     local model,slot=r.net:origin(actor)
     if not W.model[model] or not W.slot[slot]or (r.model==model and key==slot)then return end
     if slot=="CarBanquetteLadaRear"or slot=="CarTankGasV2"or slot:match("^CarWheel")then return end

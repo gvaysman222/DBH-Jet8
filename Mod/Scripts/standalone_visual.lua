@@ -39,16 +39,42 @@ function V.start(root,r)
         add("LC200_wheels");add("LC200LOD");add("LC200RimLOD");r.lcDirect=true
     elseif r.model=="Priora_game" then add("PrioraBay")
     else add("MatizBody");add("MatizBay");add("MatizMotor") end
+    -- Reused components can still contain the inverse scale of their last
+    -- parent. Rebuild the pose from the manifest, even if the actor is the
+    -- same. Absolute scale affects only this locally drawn child mesh.
+    local function pose(p,name,owner,key)
+        local m,n=p.mesh,p.node
+        local wheel=lc and (name:match("^Tire_") or name:match("^Rim_"))
+        local scale=wheel and 35.8/40.0641 or 1
+        local y=wheel and (n.y<0 and -81 or 81) or n.y
+        local pos=vec(n.x,y,n.z)
+        if r.loose then
+            local zone=layout.zones[layout.byKey[key].node]
+            pos=zone and vec(n.x-zone[1],y-zone[2],n.z-zone[3])or vec(0,0,0)
+        end
+        local parent=r.loose and owner.RootMeshComponent or car.VehicleMesh
+        local lockScale=key and (r.donorPeer or (r.client and r.loose))
+        if lockScale then
+            p.displayScale=scale
+            m:SetAbsolute(false,false,true)
+        end
+        assert(m:K2_AttachToComponent(parent,FName("None"),0,0,0,false))
+        m:K2_SetRelativeLocationAndRotation(pos,axis,false,{},true)
+        if key then
+            assert(v(owner.RootMeshComponent),"missing root for "..key)
+            if not lockScale and wheel then m:SetRelativeScale3D(vec(scale,scale,scale))end
+            if not r.loose then
+                assert(m:K2_AttachToComponent(owner.RootMeshComponent,FName("None"),1,1,lockScale and 0 or 1,false))
+            end
+            if lockScale then m:SetRelativeScale3D(vec(scale,scale,scale))end
+        end
+    end
     local function render(name,owner,key,replacement)
         local reused=key and r.pool and r.pool.take(owner,name,key)
         if reused then
-            local n=map[name].n
-            reused.slot=key;reused.node=n;reused.lastYaw=nil;reused.geometry=replacement;reused.finishSeq=nil
+            reused.slot=key;reused.node=map[name].n;reused.lastYaw=nil;reused.geometry=replacement;reused.finishSeq=nil
             r.parts[name]=reused
-            local m=reused.mesh
-            assert(m:K2_AttachToComponent(car.VehicleMesh,FName("None"),0,0,0,false))
-            m:K2_SetRelativeLocationAndRotation(vec(n.x,n.y,n.z),axis,false,{},true)
-            assert(m:K2_AttachToComponent(owner.RootMeshComponent,FName("None"),1,1,1,false))
+            pose(reused,name,owner,key)
             return
         end
         local src=map[name]
@@ -69,19 +95,8 @@ function V.start(root,r)
         m:SetMobility(2);m:SetGenerateOverlapEvents(false);m:SetCollisionEnabled(0)
         assert(m:SetStaticMesh(geo))
         paint(m,geometry.n,geometry.palette)
-        assert(m:K2_AttachToComponent(r.loose and owner.RootMeshComponent or car.VehicleMesh,FName("None"),0,0,0,false))
-        local wheel=name:find("^Tire_")or name:find("^Rim_")
-        local y=wheel and lc and (n.y<0 and -81 or 81) or n.y
-        local pos=vec(n.x,y,n.z)
-        if r.loose then
-            local zone=layout.zones[layout.byKey[key].node]
-            if zone then pos=vec(n.x-zone[1],y-zone[2],n.z-zone[3]) else pos=vec(0,0,0) end
-        end
-        m:K2_SetRelativeLocationAndRotation(pos,axis,false,{},true)
-        if wheel and lc then local q=35.8/40.0641;m:SetRelativeScale3D(vec(q,q,q)) end
+        pose(p,name,owner,key)
         if key then
-            assert(v(owner.RootMeshComponent),"missing root for "..key)
-            if not r.loose then assert(m:K2_AttachToComponent(owner.RootMeshComponent,FName("None"),1,1,1,false)) end
             for _,raw in ipairs(owner:K2_GetComponentsByClass(sc))do
                 local q=raw:get()
                 if v(q) and not same(q,m) and v(q.StaticMesh) and not q.StaticMesh:GetFullName():find("/Engine/Transient")
@@ -107,7 +122,16 @@ function V.start(root,r)
     local function redraw()
         local changed=false
         for _,name in ipairs(order)do
-            if name~="FuelDoor" and not name:match("^Brake_") and not (lc and name:match("^Wheel_")) then
+            -- Priora and LC200 use the actual DBH engine on the host. The
+            -- source GLB engine includes non-removable underhood geometry.
+            local nativeEngine=name=="Engine" and r.model~="Matiz_game" and (r.donorPeer or r.loose)
+            if nativeEngine then
+                if r.pool then
+                    local item=L.item(r,"CarMotorV2")
+                    local prior=item and r.pool.take(item,name,"CarMotorV2")
+                    if prior then remove(prior)end
+                end
+            elseif name~="FuelDoor" and not name:match("^Brake_") and not (lc and name:match("^Wheel_")) then
                 local key=layout.byNode[name]
                 local owner=car
                 if r.loose then owner=key==r.loose and car or nil

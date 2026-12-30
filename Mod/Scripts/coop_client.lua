@@ -4,6 +4,20 @@ local L=require("standalone_layout")
 local V=require("standalone_visual")
 local v,same=I.valid,I.same
 local M={}
+local listening,active
+local function listen(c)
+    active=c
+    if listening or type(NotifyOnNewObject)~="function" then return end
+    local path="/Game/BP/CarsV2/System/Actors/Master/CarItemEquipableActor.CarItemEquipableActor_C"
+    listening=pcall(NotifyOnNewObject,path,function(item)
+        -- The marker can arrive after the actor. Resolve it on the existing
+        -- game-thread tick and leave the full discovery pass as a fallback.
+        local client=active
+        if client and #client.pending<48 then
+            client.pending[#client.pending+1]={a=item,untilMs=client.now+2200}
+        end
+    end)
+end
 -- DBH owns each actor. Only the host creates replicated state markers.
 local function vectorChanged(t,key,value)
     if not value then return false end
@@ -15,6 +29,8 @@ end
 function M.new(root,pc,pool)
     local c={state={C={},P={},D={},J={},F={}},pc=pc,world=pc:GetWorld(),pool=pool,
         byActor={},byId={},loose={},nextScan=0,layouts={},revision=0,now=I.clock(pc)}
+    c.pending={}
+    listen(c)
     local function ingest(t,row)
         if not row then return end
         local bucket=c.state[row.kind]
@@ -45,6 +61,18 @@ function M.new(root,pc,pool)
         self.now=now
         if now>=(self.nextSample or 0)then
             self.nextSample=now+65
+            for i=#self.pending,1,-1 do
+                local entry=self.pending[i]
+                local a=entry.a
+                local expired=now>entry.untilMs or not v(a)
+                if not expired then
+                    local cls=a:GetClass()
+                    if v(cls)then
+                        expired=cls:GetFName():ToString()~="CarItemEquipableActor_C" or self:id(a)~=nil
+                    end
+                end
+                if expired then table.remove(self.pending,i)end
+            end
             for _,t in pairs(self.byActor)do
                 if not v(t.a)or not v(t.marker) or not same(t.marker:GetOwner(),t.a) then forget(t)
                 elseif t.meta.kind~="P" or now>=(t.nextRead or 0) then
@@ -116,7 +144,7 @@ function M.new(root,pc,pool)
         local found=false
         for _,slot in pairs(layout.byNode)do if slot==key then found=true;break end end
         if not found or key=="CarStarterV2"then return end
-        local r={base=a,model=model,parts={},layout=layout,loose=key,origin={X=0,Y=0,Z=0}}
+        local r={base=a,model=model,client=true,parts={},layout=layout,loose=key,origin={X=0,Y=0,Z=0}}
         local ok,e=pcall(V.start,root,r)
         if not ok then V.release(r);error(e)end
         c.loose[id]=r
@@ -153,6 +181,8 @@ function M.new(root,pc,pool)
         end
     end
     function c:close()
+        if active==self then active=nil end
+        self.pending={}
         for _,r in pairs(self.loose)do V.release(r)end
         self.byActor={};self.byId={};self.loose={}
     end

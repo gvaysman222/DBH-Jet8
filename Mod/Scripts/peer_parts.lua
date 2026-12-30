@@ -40,7 +40,10 @@ function P.new()
         if not same(m:GetAttachParent(),p.item.RootMeshComponent) then
             if not m:K2_AttachToComponent(p.item.RootMeshComponent,FName("None"),0,0,0,false)then return false end
             m:K2_SetRelativeLocationAndRotation({X=0,Y=0,Z=0},{Pitch=0,Yaw=-90,Roll=0},false,{},true)
-            m:SetRelativeScale3D({X=1,Y=1,Z=1})
+        end
+        if p.displayScale then
+            local s=p.displayScale
+            m:SetRelativeScale3D({X=s,Y=s,Z=s})
         end
         g.nodes[name]=p
         return true

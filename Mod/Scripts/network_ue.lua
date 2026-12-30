@@ -94,15 +94,16 @@ function U.jets(pc)
     end
     return list
 end
--- Optional local-only rendering of an explicitly listed Jet8. Never change
--- the server actor, its root, movement, slot, collision or charge.
+-- Local, query-only pickup mesh on the actual replicated Jet8 actor.
+-- The host owns the simulating body, inventory, charge and attachment.
 function U.showJet(root,a,car,model)
+    if not v(a) or a:HasAuthority() or cls(a)~="CarItemEquipableActor_C" then return end
     local parent=car and car.VehicleMesh or a.RootComponent
     if not v(parent) then return end
     local lib=StaticFindObject("/Script/glTFRuntime.Default__glTFRuntimeFunctionLibrary")
     local asset=lib:glTFLoadAssetFromFilename(root.."Jet8.glb",false,{SceneScale=100,bAllowExternalFiles=false})
     if not v(asset)then return end
-    local mesh=asset:LoadStaticMesh(0,{bBuildSimpleCollision=false,bBuildComplexCollision=false})
+    local mesh=asset:LoadStaticMesh(0,{bBuildSimpleCollision=true,bBuildComplexCollision=false})
     if not v(mesh)then return end
     local function vec(x,y,z)return {X=x,Y=y,Z=z}end
     local pos=vec(0,0,0)
@@ -114,15 +115,35 @@ function U.showJet(root,a,car,model)
     local o=a:AddComponentByClass(StaticFindObject("/Script/Engine.StaticMeshComponent"),true,
         {Translation=pos,Rotation={X=0,Y=0,Z=0,W=1},Scale3D=vec(1,1,1)},false)
     if not v(o) then return end
-    local ok=pcall(function()
+    local previous=a.RootMeshComponent
+    local ok,err=pcall(function()
         o:SetCollisionEnabled(0);o:SetGenerateOverlapEvents(false);o:SetMobility(2)
         assert(o:SetStaticMesh(mesh) and o:K2_AttachToComponent(parent,FName("None"),0,0,0,false))
         o:K2_SetRelativeLocationAndRotation(pos,{Pitch=0,Yaw=-90,Roll=0},false,{},true)
         o:SetWorldScale3D(vec(1.5,1.5,1.5))
         require("native").paint(o)
+        o:SetCollisionObjectType(16)
+        o:SetCollisionResponseToAllChannels(0)
+        for _,channel in ipairs({3,16})do o:SetCollisionResponseToChannel(channel,2)end
+        o:SetCollisionEnabled(1)
+        -- The host creates RootMeshComponent at runtime. Some clients receive
+        -- only the pivot. Give native pickup a local target in this case.
+        if not v(previous)then
+            local ok=pcall(function()a.RootMeshComponent=o end)
+            if not ok then print("[J8Sync] Jet8 local mesh reference unavailable\n")end
+        end
+        print("[J8Sync] Jet8 query enabled "..(car and "mounted" or "loose").."\n")
     end)
-    local function release()if v(o) then o:SetVisibility(false,false);o:K2_DestroyComponent(o) end end
-    if not ok then release();return end
+    local function release()
+        if v(o) then
+            o:SetCollisionEnabled(0)
+            if v(a) and same(a.RootMeshComponent,o)then
+                pcall(function()a.RootMeshComponent=previous end)
+            end
+            o:SetVisibility(false,false);o:K2_DestroyComponent(o)
+        end
+    end
+    if not ok then release();print("[J8Sync] Jet8 mesh "..tostring(err).."\n");return end
     return release,o
 end
 U.valid=v;U.same=same

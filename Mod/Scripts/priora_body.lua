@@ -104,6 +104,57 @@ local function contact(q,box,r)
         strip(-144.4,78.0,72.9,6.6,1.5,4.5)
     end
 end
+local function painting(pc)
+    local hand=v(pc)and pc.ItemBaseInHand
+    if not v(hand)then return false end
+    local name=hand:GetClass():GetFName():ToString():lower()
+    return not not (name:find("rustbrush",1,true)or name:find("spray",1,true)or
+        name:find("paint",1,true)or name:find("aerosol",1,true))
+end
+-- Use the same panel targets on the guest. The targets are query-only
+-- children of the actual item, so DBH still owns the spray and its cost.
+function M.peer(root,r)
+    local sc=StaticFindObject("/Script/Engine.StaticMeshComponent")
+    local box=StaticFindObject("/Script/Engine.BoxComponent")
+    local contacts={}
+    local function clear(list)
+        for _,m in ipairs(list)do
+            if v(m)then m:SetCollisionEnabled(0);m:K2_DestroyComponent(m)end
+        end
+    end
+    local function close()
+        for name,q in pairs(contacts)do clear(q.contacts);contacts[name]=nil end
+        if v(r.surfaceMesh)then clear({r.surfaceMesh});r.surfaceMesh=nil end
+    end
+    local function refresh(pc)
+        if not painting(pc) or not v(r.car) or not v(pc.PlayerCameraManager) or
+            not require("coop_id").near(pc.PlayerCameraManager:GetCameraLocation(),r.car:K2_GetActorLocation(),600)then
+            if v(r.surfaceMesh)or next(contacts)then close()end
+            return
+        end
+        if not v(r.surfaceMesh)then
+            local cfg=assert(loadfile(root.."Cars/PrioraWear.lua","t",{}))()
+            local lib=StaticFindObject("/Script/glTFRuntime.Default__glTFRuntimeFunctionLibrary")
+            local data=lib:glTFLoadAssetFromFilename(root.."Cars/"..cfg.file,false,{SceneScale=100,bAllowExternalFiles=false})
+            for _,n in ipairs(cfg.nodes)do
+                if n.name=="Chassis"then shell(root,r,data,n,sc);break end
+            end
+        end
+        for name,q in pairs(contacts)do
+            if r.parts[name]~=q.part or not v(q.src)then clear(q.contacts);contacts[name]=nil end
+        end
+        for name,p in pairs(r.parts)do
+            if not contacts[name]and p.slot and v(p.mesh)and v(p.item)and
+                (name:match("^Door_") or name:match("^Bumper_")or name=="Hood" or name=="Trunk")then
+                local q={part=p,src=p.mesh,item=p.item,node=p.node,name=name,contacts={}}
+                contacts[name]=q
+                contact(q,box,r)
+                for _,b in ipairs(q.contacts)do b:SetCollisionEnabled(1)end
+            end
+        end
+    end
+    return refresh,close
+end
 -- Isocontours were cut through triangle interiors in one continuous model-space
 -- field. The oxidized perimeter vanishes before the pitted core as wear drops.
 local bands={
@@ -252,8 +303,7 @@ function M.attach(root,r)
             return
         end
         if distant then force=true;distant=false end
-        local hand=v(pc) and pc.ItemBaseInHand
-        local brush=v(hand) and hand:GetClass():GetFName():ToString():find("RustBrush",1,true)~=nil
+        local brush=painting(pc)
         for _,q in ipairs(surfaces)do
             if v(q.item) and v(q.src) and v(q.m) then
                 local visible=q.src:IsVisible() and not q.src.bHiddenInGame
